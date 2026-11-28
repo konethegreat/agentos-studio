@@ -36,6 +36,20 @@ Wiring a multi-agent setup by hand means hours of `PATH` fixes, CLI installs, OA
 - **Safety.** Per-action permission policies (allow, ask, deny) enforced in the Rust core, approval prompts for anything destructive, and an audit log.
 - **Agent Bus, fleet manager and constitution studio.** The live queue board over your vault with mission search, status filters and a waiting line that names the reason a mission has not started, rule sync for every local repository, and one-click broadcast of your agent constitution, all from v0.1.
 
+## What is new in 2.7.0
+
+A dead GitHub sign-in stops the fleet instead of failing every run, and quiet repository chats tidy themselves.
+
+- **A dead GitHub sign-in names itself and holds work.** Studio reads the actual `gh` failure (invalid
+  keyring, bad credentials, HTTP 401, invalid token, authentication failed), records it, and shows one
+  "GitHub: sign-in expired" notice in Today that opens the GitHub view. While the marker is set the
+  scheduler starts no new mission and skips automatic review, because no worker could push or read a
+  pull request. The first working `gh` call clears the marker and queued work resumes on the next pass.
+- **`gh auth status` is allowlisted.** The app can check the sign-in without a permission prompt.
+- **Idle repository chats archive themselves.** The orchestrator pass archives the chats of a
+  repository that has gone quiet, leaves pinned chats, chats filed by hand, unfiled chats and running
+  worktrees alone, records a report, and Today shows how many were archived today.
+
 ## What is new in 2.6.10
 
 Every view carries one job, and the cleanup pass removes the leftovers.
