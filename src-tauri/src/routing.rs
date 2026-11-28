@@ -48,10 +48,11 @@ pub struct Policy {
 /// The read-only `gh` queries are here because work that must state facts (a portfolio, a
 /// changelog, a plan from open issues) needs them, and a headless worker that is denied them
 /// gives up without a pull request.
-pub const BASE_TOOLS: [&str; 14] = [
+pub const BASE_TOOLS: [&str; 15] = [
     "mcp__agentos-hub",
     "Bash(git *)",
     "Bash(rg *)",
+    "Bash(gh auth status*)",
     "Bash(gh pr *)",
     "Bash(gh repo view*)",
     "Bash(gh repo list*)",
@@ -382,6 +383,8 @@ mod tests {
         assert!(t.contains(&"Bash(git *)".to_string()));
         assert!(t.contains(&"PowerShell(git *)".to_string()));
         assert!(t.contains(&"PowerShell(gh pr *)".to_string()));
+        assert!(t.contains(&"Bash(gh auth status*)".to_string()));
+        assert!(t.contains(&"PowerShell(gh auth status*)".to_string()));
         assert!(t.contains(&"PowerShell(npm test*)".to_string()));
         assert_eq!(
             t.iter().filter(|r| *r == "Bash(git *)").count(),
@@ -412,6 +415,7 @@ mod tests {
                 "mcp(agentos-hub/*)",
                 "command(regex:git .*)",
                 "command(regex:rg .*)",
+                "command(regex:gh auth status.*)",
                 "command(regex:gh pr .*)",
                 "command(regex:gh repo view.*)",
                 "command(regex:gh repo list.*)",

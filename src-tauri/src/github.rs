@@ -74,6 +74,81 @@ pub fn name_with_owner(repo: &str) -> Result<String> {
     Ok(name)
 }
 
+/// kv key holding when a gh call first failed because the sign-in was expired or revoked. One
+/// notice stands while this is set; the first successful gh call clears it.
+pub const AUTH_BROKEN_KEY: &str = "github.auth_broken";
+
+/// A sign-in the owner must renew: a keyring token that no longer works, a 401 from the API, or a
+/// push rejected for bad credentials. A machine that never signed in is not expired.
+fn expired(msg: &str) -> bool {
+    let m = msg.to_lowercase();
+    [
+        "keyring is invalid",
+        "bad credentials",
+        "http 401",
+        "invalid username or token",
+        "authentication failed",
+    ]
+    .iter()
+    .any(|s| m.contains(s))
+}
+
+/// True when a gh call failed for a sign-in reason, expired or never made. The strings are the
+/// ones gh and git print. Pure.
+pub fn auth_failure(msg: &str) -> bool {
+    let m = msg.to_lowercase();
+    expired(msg) || m.contains("gh auth login") || m.contains("not logged")
+}
+
+/// The sentence a dead sign-in reports, with the fix. Pure.
+pub fn auth_hint(detail: &str) -> String {
+    let detail = detail.trim();
+    let lower = detail.to_lowercase();
+    let fix = if lower.contains("not logged") || lower.contains("gh auth login") {
+        "GitHub is not signed in. Use Sign in on the GitHub view (gh auth login)."
+    } else {
+        "GitHub sign-in is expired or was revoked. Run `gh auth refresh -h github.com` in a terminal, then retry."
+    };
+    if detail.is_empty() {
+        fix.to_string()
+    } else {
+        format!("{fix} gh said: {detail}")
+    }
+}
+
+pub fn auth_broken_in(c: &rusqlite::Connection) -> Option<i64> {
+    crate::store::kv_get(c, AUTH_BROKEN_KEY)
+        .ok()
+        .flatten()
+        .and_then(|s| s.trim().parse().ok())
+}
+
+/// Remember the first failure of an expired sign-in. Later failures keep the first time, so the
+/// notice does not surface as new on every retry.
+fn mark_auth_broken() {
+    let Ok(c) = crate::store::open() else { return };
+    if crate::store::kv_get(&c, AUTH_BROKEN_KEY)
+        .ok()
+        .flatten()
+        .is_some()
+    {
+        return;
+    }
+    let _ = crate::store::kv_set(&c, AUTH_BROKEN_KEY, &crate::store::now().to_string());
+}
+
+/// A working gh call proves the sign-in is healthy again.
+fn clear_auth_broken() {
+    let Ok(c) = crate::store::open() else { return };
+    if crate::store::kv_get(&c, AUTH_BROKEN_KEY)
+        .ok()
+        .flatten()
+        .is_some()
+    {
+        let _ = crate::store::kv_delete(&c, AUTH_BROKEN_KEY);
+    }
+}
+
 pub(crate) fn gh(args: &[&str], stdin: Option<&str>, cwd: Option<&Path>) -> Result<String> {
     if procs::find("gh").is_none() {
         bail!("The GitHub CLI (gh) is not installed. Install it from Setup and Integrations.");
@@ -82,11 +157,15 @@ pub(crate) fn gh(args: &[&str], stdin: Option<&str>, cwd: Option<&Path>) -> Resu
     if code != Some(0) {
         let msg = err.trim();
         let msg = if msg.is_empty() { out.trim() } else { msg };
-        if msg.contains("gh auth login") || msg.contains("not logged") {
-            bail!("GitHub is not signed in. Use Sign in on the GitHub view (gh auth login). {msg}");
+        if auth_failure(msg) {
+            if expired(msg) {
+                mark_auth_broken();
+            }
+            bail!("{}", auth_hint(msg));
         }
         bail!("gh {} failed: {msg}", args.first().copied().unwrap_or(""));
     }
+    clear_auth_broken();
     Ok(out)
 }
 
@@ -125,7 +204,7 @@ pub fn auth_status() -> Result<Value> {
     if procs::find("gh").is_none() {
         return Ok(json!({ "installed": false, "logged_in": false }));
     }
-    let (_, out, _) = procs::run_with_timeout(
+    let (_, out, err) = procs::run_with_timeout(
         "gh",
         &["auth", "status", "--json", "hosts"],
         None,
@@ -143,15 +222,23 @@ pub fn auth_status() -> Result<Value> {
         })
         .cloned();
     Ok(match account {
-        Some(a) if a.get("state").and_then(Value::as_str) == Some("success") => json!({
-            "installed": true,
-            "logged_in": true,
-            "login": a.get("login"),
-            "scopes": a.get("scopes"),
-            "host": a.get("host"),
-            "protocol": a.get("gitProtocol"),
-        }),
-        _ => json!({ "installed": true, "logged_in": false }),
+        Some(a) if a.get("state").and_then(Value::as_str) == Some("success") => {
+            clear_auth_broken();
+            json!({
+                "installed": true,
+                "logged_in": true,
+                "login": a.get("login"),
+                "scopes": a.get("scopes"),
+                "host": a.get("host"),
+                "protocol": a.get("gitProtocol"),
+            })
+        }
+        _ => {
+            if expired(&err) || expired(&out) {
+                mark_auth_broken();
+            }
+            json!({ "installed": true, "logged_in": false })
+        }
     })
 }
 
@@ -513,6 +600,12 @@ pub fn pr_check_runs(repo: &str, number: u64) -> Result<Vec<CheckRun>> {
         // No checks yet is an answer, not a failure.
         if msg.contains("no checks reported") {
             return Ok(Vec::new());
+        }
+        if auth_failure(msg) {
+            if expired(msg) {
+                mark_auth_broken();
+            }
+            bail!("{}", auth_hint(msg));
         }
         bail!("gh pr checks failed: {msg}");
     }
@@ -1014,6 +1107,28 @@ mod tests {
         );
         // Without a title, gh keeps its own default subject.
         assert_eq!(squash_subject("   ", 25), None);
+    }
+
+    #[test]
+    fn a_dead_github_sign_in_is_recognised_and_named() {
+        for msg in [
+            "The token in keyring is invalid. To re-authenticate, run: gh auth refresh -h github.com",
+            "HTTP 401: Bad credentials (https://api.github.com/graphql)",
+            "remote: Invalid username or token. Password authentication is not supported for Git operations.",
+            "You are not logged in to any GitHub hosts. Run gh auth login to authenticate.",
+        ] {
+            assert!(auth_failure(msg), "{msg}");
+        }
+        for msg in [
+            "HTTP 503: Service Unavailable",
+            "no checks reported on the 'main' branch",
+            "could not read the diff of timelex#68",
+        ] {
+            assert!(!auth_failure(msg), "{msg}");
+        }
+        let hint = auth_hint("HTTP 401: Bad credentials");
+        assert!(hint.contains("gh auth refresh -h github.com"), "{hint}");
+        assert!(hint.contains("HTTP 401: Bad credentials"), "{hint}");
     }
 
     #[test]

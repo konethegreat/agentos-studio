@@ -383,7 +383,7 @@ pub fn review(v: &Vault, id: &str, reviewer: &str) -> Result<Mission> {
     // A mission stores the project slug. `gh` can resolve the repo from the working folder, so use
     // that when the value is not `owner/name`.
     let diff = if m.repo.contains('/') {
-        crate::github::pr_diff(&m.repo, number).unwrap_or_default()
+        crate::github::pr_diff(&m.repo, number)?
     } else {
         let mut cmd = Command::new("gh");
         cmd.args(["pr", "diff", &number.to_string()])
@@ -394,11 +394,19 @@ pub fn review(v: &Vault, id: &str, reviewer: &str) -> Result<Mission> {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(procs::CREATE_NO_WINDOW);
         }
-        cmd.output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
-            .unwrap_or_default()
+        let out = cmd.output()?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr).to_string();
+            if crate::github::auth_failure(&err) {
+                bail!("{}", crate::github::auth_hint(err.trim()));
+            }
+            bail!(
+                "could not read the diff of {}#{number}: {}",
+                m.repo,
+                err.trim()
+            );
+        }
+        String::from_utf8_lossy(&out.stdout).to_string()
     };
     if diff.trim().is_empty() {
         bail!("could not read the diff of {}#{number}", m.repo);
