@@ -82,7 +82,7 @@ Hover a message to fork the chat from that point. See [Chat](CHAT.md).
 A mission is a unit of work with a repository, a goal, acceptance criteria and a budget. It is the
 only thing that can authorise a merge; a chat never can.
 
-- **One mission:** open **Work, then Mission Control**, fill the form and press **Queue mission**.
+- **One mission:** open **Work, then Missions**, fill the form and press **Queue mission**.
   Starting it sends an agent into a separate worktree, so your main checkout is untouched. When it
   opens a pull request, a reviewer on a different provider family judges it, CI must be green and
   the budget must hold before the review gate lets it merge.

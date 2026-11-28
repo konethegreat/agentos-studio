@@ -392,7 +392,7 @@ function ParallelCard() {
     <Section
       icon={<GitBranch className="size-4 text-emerald-300" />}
       title="Parallel missions in one repository"
-      hint="Above 1, each Hermes mission runs in its own git worktree (<repo>/.worktrees/<task>, its own branch), so several work on one repository at once. Claude Code and Antigravity missions share the checkout, so they always run alone in their repository. The global cap in Mission Control still applies."
+      hint="Above 1, each Hermes mission runs in its own git worktree (<repo>/.worktrees/<task>, its own branch), so several work on one repository at once. Claude Code and Antigravity missions share the checkout, so they always run alone in their repository. The global cap in Missions still applies."
     >
       <Field label="Hermes missions per repository">
         <select className={inputClass} value={n ?? 1} disabled={n === null} onChange={(e) => void save(Number(e.target.value))}>

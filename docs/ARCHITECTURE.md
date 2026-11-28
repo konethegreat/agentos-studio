@@ -311,20 +311,21 @@ docs/
 ## Navigation shell (v0.4.1)
 
 The twelve-item sidebar is gone. Navigation is a 56 px icon rail that expands to 208 px on hover or
-when pinned, with the pin stored in `studio.db` (`kv.nav.pinned`). Six groups:
+when pinned, with the pin stored in `studio.db` (`kv.nav.pinned`). Seven groups, one job each:
 
 | Group | Tabs |
 |---|---|
 | Today | Today (the screen Studio opens on) |
-| Chat | Chat Studio |
-| Work | Projects, Mission Control, Fleet |
-| Brain | Memory, Skills, Constitution |
-| Code | GitHub |
-| System | MCP and Providers, Updates, Safety, Setup, Diagnostics |
+| Chat | Chat Studio, Projects |
+| Work | Goals, Missions, Run timeline, Reports, Autonomy |
+| Fleet | Repositories, Agents, Computer Use |
+| Code | Explorer, GitHub, Artifacts, Prompts |
+| Brain | Memory, Context Ledger, Skills, Capabilities, Constitution |
+| System | MCP and Providers, Updates, Safety, Setup, Diagnostics, Help |
 
 Badges are counts, not decoration: unread reports on Work, pending updates on System, failing
 workflow runs on Code (from `gh run list` for the repository bound to the current folder, refreshed
-every three minutes). `Alt+1..6` select a group, `Ctrl+K` still reaches every tab by name.
+every three minutes). `Alt+1..7` select a group, `Ctrl+K` still reaches every tab by name.
 
 The top bar no longer repeats provider and model, which belong to the per-chat switcher. It carries
 the Hermes version and a single health chip that opens Diagnostics.

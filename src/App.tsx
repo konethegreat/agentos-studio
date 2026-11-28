@@ -7,6 +7,7 @@ import {
   MessageSquarePlus,
   MessagesSquare,
   RefreshCw,
+  Server,
   SlidersHorizontal,
   SquareTerminal,
   Sunrise,
@@ -91,24 +92,45 @@ const GROUPS: RailGroup[] = [
     label: "Chat",
     icon: <MessagesSquare className="size-4" />,
     defaultView: "chat",
-    tabs: [{ id: "chat", label: "Chat Studio", hint: "Chat with Hermes or Claude Code, organised in workspaces and folders" }],
+    tabs: [
+      { id: "chat", label: "Chat Studio", hint: "Chat with Hermes or Claude Code, organised in workspaces and folders" },
+      { id: "projects", label: "Projects", hint: "Hermes projects, their folders, and the chats that ran inside them" },
+    ],
   },
   {
     id: "work",
     label: "Work",
     icon: <LayoutDashboard className="size-4" />,
-    defaultView: "projects",
+    defaultView: "goals",
     tabs: [
       { id: "goals", label: "Goals", hint: "One sentence in, finished work out: outcomes, done checks, autonomy and the missions each goal created" },
+      { id: "mission", label: "Missions", hint: "Dispatch missions and follow the Agent Bus board live" },
+      { id: "timeline", label: "Run timeline", hint: "Who did what on a mission across agents: handoffs, asks, tool calls, approvals, cost and duration, with replay" },
       { id: "reports", label: "Reports", hint: "The record of what the orchestrator and the fleet did in every repository. Read it; nothing here needs you." },
       { id: "autonomy", label: "Autonomy", hint: "Repositories that keep themselves busy: each keeps docs/agentos/PHASES.md and TASKS.md, and Studio keeps one goal in flight for it" },
-      { id: "projects", label: "Projects", hint: "Hermes projects, their folders, and the chats that ran inside them" },
-      { id: "prompts", label: "Prompts", hint: "Saved prompts that know their project: draft from the repo, check, sharpen, and hand work to another agent or app" },
-      { id: "mission", label: "Mission Control", hint: "The Agent Bus board: dispatch and track tasks" },
-      { id: "fleet", label: "Fleet", hint: "Every local repository and its rule-file sync state" },
-      { id: "timeline", label: "Run timeline", hint: "Who did what on a mission across agents: handoffs, asks, tool calls, approvals, cost and duration, with replay" },
+    ],
+  },
+  {
+    id: "fleet",
+    label: "Fleet",
+    icon: <Server className="size-4" />,
+    defaultView: "fleet",
+    tabs: [
+      { id: "fleet", label: "Repositories", hint: "Every local repository and its rule-file sync state" },
       { id: "agents", label: "Agents", hint: "Fleet agents: how each starts, strengths, cost model, quota headroom and health" },
       { id: "computer", label: "Computer Use", hint: "What Hermes did on the desktop, screenshots, and the switch for it" },
+    ],
+  },
+  {
+    id: "code",
+    label: "Code",
+    icon: <GitPullRequest className="size-4" />,
+    defaultView: "explorer",
+    tabs: [
+      { id: "explorer", label: "Explorer", hint: "Browse a repository or an agent's worktree: files, code, search and the working changes, read only, with Ask in Chat and Open in VS Code" },
+      { id: "github", label: "GitHub", hint: "Pull requests, issues, Actions, branches and commits through gh" },
+      { id: "artifacts", label: "Artifacts", hint: "Small web apps built here: edit HTML, CSS and JS, preview over loopback, install as their own window, and publish to GitHub Pages" },
+      { id: "prompts", label: "Prompts", hint: "Saved prompts that know their project: draft from the repo, check, sharpen, and hand work to another agent or app" },
     ],
   },
   {
@@ -122,17 +144,6 @@ const GROUPS: RailGroup[] = [
       { id: "skills", label: "Skills", hint: "What Hermes can load, plus hub search and install" },
       { id: "capabilities", label: "Capabilities", hint: "Every skill, plugin, agent and MCP server across Hermes, Qoder and Claude Code, with provenance, duplicates and compatibility (read only)" },
       { id: "constitution", label: "Constitution", hint: "Edit and broadcast the agent constitution, browse shared memory" },
-    ],
-  },
-  {
-    id: "code",
-    label: "Code",
-    icon: <GitPullRequest className="size-4" />,
-    defaultView: "explorer",
-    tabs: [
-      { id: "explorer", label: "Explorer", hint: "Browse a repository or an agent's worktree: files, code, search and the working changes, read only, with Ask in Chat and Open in VS Code" },
-      { id: "github", label: "GitHub", hint: "Pull requests, issues, Actions, branches and commits through gh" },
-      { id: "artifacts", label: "Artifacts", hint: "Small web apps built here: edit HTML, CSS and JS, preview over loopback, install as their own window, and publish to GitHub Pages" },
     ],
   },
   {
@@ -396,14 +407,14 @@ function Studio() {
     };
   }, [loadBoard, loadHermes, loadStatus, toast]);
 
-  // Keyboard: Ctrl+K palette, Alt+1..6 groups.
+  // Keyboard: Ctrl+K palette, Alt+1..7 groups.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPalette((p) => !p);
       }
-      if (e.altKey && !e.ctrlKey && /^[1-6]$/.test(e.key)) {
+      if (e.altKey && !e.ctrlKey && /^[1-7]$/.test(e.key)) {
         const g = GROUPS[Number(e.key) - 1];
         if (g) {
           e.preventDefault();

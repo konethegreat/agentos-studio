@@ -447,7 +447,7 @@ export function ChatStudio({
         const goal = arg || draft;
         if (!goal.trim()) return note("error", "Type the task after /delegate-to-kanban, for example: /delegate-to-kanban Audit the auth flow");
         const r = await api.dispatch(goal, workingDir || null, "auto", true);
-        note("ok", `${r.task.id} queued on the Agent Bus for ${r.agent}. It is on the Mission Control board.`);
+        note("ok", `${r.task.id} queued on the Agent Bus for ${r.agent}. It is on the Missions board.`);
       } else if (cmd === "/sync-notion") {
         setBackend("hermes");
         await send(SYNC_NOTION_PROMPT);

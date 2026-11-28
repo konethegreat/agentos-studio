@@ -35,13 +35,14 @@
   --color-warn: var(--color-amber-400);
   --color-info: var(--color-sky-400);
 
-  /* Type scale (the sizes the app actually uses, by role). */
-  --text-micro: 9.5px;
-  --text-2xs: 10px;
-  --text-caption: 10.5px;
-  --text-label: 11px;
-  --text-small: 11.5px;
-  --text-ui: 12px;
+  /* Type scale (the sizes the app actually uses, by role). Nothing sits below 11px: the tight
+     9.5 to 10.5px metadata this scale used to carry was unreadable at laptop distance. */
+  --text-micro: 11px;
+  --text-2xs: 11px;
+  --text-caption: 11.5px;
+  --text-label: 11.5px;
+  --text-small: 12px;
+  --text-ui: 12.5px;
   --text-body-sm: 12.5px;
   --text-body: 13px;
   --text-chat: 13.5px;

@@ -25,10 +25,14 @@ Components ask for a role, never a hex value.
 | `ok`, `danger`, `warn`, `info` | status icons and counts | `text-ok`, `text-danger/80` |
 | `knob` | toggle knob | `bg-knob` |
 
-Type scale, by role: `text-micro` 9.5px, `text-2xs` 10px, `text-caption` 10.5px, `text-label`
-11px, `text-small` 11.5px, `text-ui` 12px, `text-body-sm` 12.5px, `text-body` 13px, `text-chat`
-13.5px, `text-title` 15px. Radius uses Tailwind's scale (`rounded-md`, `rounded-lg`, `rounded-xl`).
+Type scale, by role: `text-micro` 11px, `text-2xs` 11px, `text-caption` 11.5px, `text-label`
+11.5px, `text-small` 12px, `text-ui` 12.5px, `text-body-sm` 12.5px, `text-body` 13px, `text-chat`
+13.5px, `text-title` 15px. Nothing sits below 11px; metadata that needs to be denser loses detail,
+not legibility. Radius uses Tailwind's scale (`rounded-md`, `rounded-lg`, `rounded-xl`).
 Motion uses `--duration-fast`, `--duration-base` and `--ease-standard`.
+
+The audit that drove the current revamp, with the ranked fixes and their order, is in
+[DESIGN_AUDIT.md](DESIGN_AUDIT.md).
 
 ## How the light theme works
 

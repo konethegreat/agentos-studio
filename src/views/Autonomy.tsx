@@ -113,7 +113,7 @@ export function Autonomy({ onOpenGoals }: { onOpenGoals?: () => void }) {
         {settings && settings.enabled && !settings.automation_on && (
           <div className="rounded-lg bg-amber-500/[0.06] px-3 py-2 text-small text-amber-200 ring-1 ring-amber-500/25">
             Automations are off, so goals are planned but their missions do not start on their own. Turn Automations on in
-            Mission Control.
+            Work, then Missions.
           </div>
         )}
         {settings?.paused && (

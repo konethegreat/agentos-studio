@@ -85,7 +85,7 @@ decides:
 2. Describe the change and pick an agent. The installed headless agents are Antigravity, Claude
    Code and Hermes; the default is Antigravity when it is installed, because it is the flat-rate
    agent here. An Antigravity turn runs on the strongest model `agy models` lists, preferring
-   `gemini-4-neon-xhigh` and falling down a checked ladder; a model saved on Work > Agents wins.
+   `gemini-4-neon-xhigh` and falling down a checked ladder; a model saved on Fleet > Agents wins.
 3. The agent runs one headless turn in the artifact folder with read-only tools and answers with a
    JSON plan: a summary and up to 12 edits, each an exact `old` text and its `new` replacement. With
    no element selected the request still works and the agent edits from the description.
