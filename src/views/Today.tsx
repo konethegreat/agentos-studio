@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowRight, BookOpenCheck, Bot, CircleDollarSign, FileText, Flag, Pause, Play, RefreshCw, Stethoscope, Sunrise, Users } from "lucide-react";
+import { ArrowRight, BookOpenCheck, Bot, CircleDollarSign, FileText, Flag, RefreshCw, Stethoscope, Sunrise, Users } from "lucide-react";
 import {
   api,
   errorText,
   type Escalation,
   type FleetDoctorReport,
-  type FleetPause,
   type GoalDetail,
   type Learned,
   type Mission,
@@ -17,7 +16,7 @@ import { Markdown } from "../components/Markdown";
 import { useToast } from "../components/Toasts";
 import { Badge, Button, Card, Empty } from "../components/ui";
 import { AGENT_COLOR, AGENT_LABEL, relativeTime } from "../lib/format";
-import { useRecordTarget, type RecordTarget } from "../lib/nav";
+import { openRecord, useRecordTarget, type RecordTarget } from "../lib/nav";
 
 const GOAL_STATUS: Record<string, string> = {
   planning: "bg-slate-500/10 text-slate-300 ring-slate-500/25",
@@ -76,7 +75,6 @@ export function Today({ target = null }: { target?: RecordTarget | null }) {
   const [asks, setAsks] = useState<Escalation[]>([]);
   const [missions, setMissions] = useState<Mission[]>([]);
   const [workers, setWorkers] = useState<WorkerInfo[]>([]);
-  const [pause, setPause] = useState<FleetPause | null>(null);
   const [digest, setDigest] = useState<string | null>(null);
   const [digestTimes, setDigestTimes] = useState("");
   const [weeklyShip, setWeeklyShip] = useState<number | null>(null);
@@ -89,12 +87,11 @@ export function Today({ target = null }: { target?: RecordTarget | null }) {
   const load = useCallback(async () => {
     refreshSource();
     try {
-      const [g, e, m, w, p, d, ds, sb, o, l, fd] = await Promise.all([
+      const [g, e, m, w, d, ds, sb, o, l, fd] = await Promise.all([
         api.goals(),
         api.escalations(100).catch(() => [] as Escalation[]),
         api.missions().catch(() => [] as Mission[]),
         api.workers().catch(() => [] as WorkerInfo[]),
-        api.fleetPauseState().catch(() => null as FleetPause | null),
         api.digestLatest().catch(() => null as string | null),
         api.digestSettings().catch(() => null),
         api.selfBuildStatus().catch(() => null),
@@ -106,7 +103,6 @@ export function Today({ target = null }: { target?: RecordTarget | null }) {
       setAsks(e);
       setMissions(m);
       setWorkers(w);
-      setPause(p);
       setDigest(d);
       setDigestTimes(ds?.times ?? "");
       setWeeklyShip(sb?.last_weekly_ship_at ?? null);
@@ -133,19 +129,6 @@ export function Today({ target = null }: { target?: RecordTarget | null }) {
       toast("ok", `${e.id}: ${answer}`);
     } catch (err) {
       toast("error", errorText(err));
-    } finally {
-      setBusy(null);
-      await load();
-    }
-  }
-
-  async function resume() {
-    setBusy("resume");
-    try {
-      await api.fleetResume();
-      toast("ok", "Fleet resumed");
-    } catch (e) {
-      toast("error", errorText(e));
     } finally {
       setBusy(null);
       await load();
@@ -215,21 +198,6 @@ export function Today({ target = null }: { target?: RecordTarget | null }) {
             </>
           ) : <p>This question no longer exists.</p>}
         </div>
-      )}
-
-      {pause?.paused && (
-        <Card className="mx-5 mt-4 border-orange-500/30 p-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <Pause className="size-4 text-orange-300" />
-            <span className="text-small font-semibold text-slate-100">Fleet paused</span>
-            {pause.since && <span className="text-label text-slate-500">since {at(pause.since)}</span>}
-            <span className="min-w-0 flex-1 text-small text-slate-300">{pause.reason || "No reason given."}</span>
-            {pause.hermes_paused && <Badge className="bg-orange-500/15 text-orange-200 ring-orange-400/25">Hermes is stopped too</Badge>}
-            <Button size="sm" variant="secondary" icon={<Play className="size-3.5" />} busy={busy === "resume"} onClick={() => void resume()}>
-              Resume
-            </Button>
-          </div>
-        </Card>
       )}
 
       <div className="grid grid-cols-1 gap-4 p-5 xl:grid-cols-[minmax(0,1fr)_22rem]">
@@ -302,23 +270,6 @@ export function Today({ target = null }: { target?: RecordTarget | null }) {
                   Read today's reports <ArrowRight className="size-3" />
                 </button>
               </div>
-              {running.length > 0 && (
-                <div className="space-y-1.5 border-t border-line pt-2">
-                  <div className="text-label font-semibold uppercase tracking-wide text-slate-500">Working now</div>
-                  {running.slice(0, 5).map((m) => (
-                    <div key={m.id} className="flex flex-wrap items-center gap-2 text-xs">
-                      <span className="font-mono text-label text-slate-500">{m.id}</span>
-                      <Badge className="bg-sky-500/10 text-sky-300 ring-sky-500/30">{m.agent || "auto"}</Badge>
-                      <span className="min-w-0 flex-1 truncate text-slate-200">{m.goal}</span>
-                      <span className="text-label text-slate-500">{m.status === "review" ? "in review" : `since ${at(m.created_at)}`}</span>
-                      <span className="text-label text-slate-600" title="Last recorded activity">
-                        active {at(m.updated_at)}
-                      </span>
-                    </div>
-                  ))}
-                  {running.length > 5 && <p className="text-label text-slate-600">{running.length - 5} more running on the Agent Bus board.</p>}
-                </div>
-              )}
             </div>
           </Card>
 
@@ -351,7 +302,8 @@ export function Today({ target = null }: { target?: RecordTarget | null }) {
                 return (
                   <button
                     key={r.goal.id}
-                    onClick={() => go("goals")}
+                    onClick={() => openRecord("goals", r.goal.id)}
+                    title="Open this goal in the Goals view"
                     className="block w-full border-t border-line px-4 py-2.5 text-left hover:bg-white/[0.03]"
                   >
                     <div className="flex flex-wrap items-center gap-2">
@@ -570,7 +522,7 @@ export function Today({ target = null }: { target?: RecordTarget | null }) {
               </>
             ) : (
               <div className="px-4 py-3 text-small text-slate-500">
-                No digest yet. Hermes writes one each morning and evening; the schedule is on Work: Goals.
+                No digest yet. Hermes writes one each morning and evening; the schedule is on Work: Reports.
               </div>
             )}
           </Card>
