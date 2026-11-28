@@ -198,7 +198,8 @@ and against each active goal's budget.
 
 - **Digest**, morning and evening (kv `digest.times`, default `07:30,18:00`): what finished, what
   was spent, what is running and what waits on the owner. Written to `04_Agent_Engine/digests/`,
-  published to Notion and sent with `hermes send` when a target is set.
+  published to Notion and sent with `hermes send` when a target is set. The times and **Send now**
+  are edited in Reports, next to the digest entries they produce.
 - **Fleet pause**: one control that runs `hermes pause --reason`, holds Studio's scheduler and
   refuses new worker starts. Resume reverses all three. Work already running finishes.
 

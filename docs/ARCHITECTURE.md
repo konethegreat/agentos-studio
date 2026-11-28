@@ -337,10 +337,11 @@ when the law requires it. It leads with the **Orchestrator** card, from `orchest
 paused with one toggle, the running, queued, blocked and answered-today counts, the schedule (digest
 times, next Studio check from `updates.last`, the weekly ship) and the `needs_you` list. The card
 links into **Reports**, the unread feed of everything the fleet did. Beneath it: goals in progress,
-running agents, spend and the last digest. It reads only existing commands: `goals_list`,
-`escalations_list`, `list_missions`, `list_workers`, `fleet_pause_state`, `digest_settings`,
-`self_build_status`, the read-only `digest_latest` and `orchestrator_status`. The view polls every
-15 seconds and has a manual Refresh.
+running agents, spend and the last digest. A goal row dispatches `agentos:open` so App opens Goals
+focused on that goal, the same panel a notification opens. The fleet pause control lives once, in
+the status bar. It reads only existing commands: `goals_list`, `escalations_list`, `list_missions`,
+`list_workers`, `digest_settings`, `self_build_status`, the read-only `digest_latest` and
+`orchestrator_status`. The view polls every 15 seconds and has a manual Refresh.
 
 ## Working directory resolution
 

@@ -739,7 +739,7 @@ export function ChatStudio({
             aria-label="Continue in terminal"
             className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-small text-slate-300 ring-1 ring-line hover:bg-white/5 hover:text-slate-100 disabled:opacity-40"
           >
-            <SquareTerminal className="size-3.5" /> Continue in terminal
+            <SquareTerminal className="size-3.5" /> <span className="hidden 2xl:inline">Continue in terminal</span>
           </button>
           {backend === "hermes" && (
             <button
@@ -749,7 +749,7 @@ export function ChatStudio({
               aria-label="Undo last turn"
               className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-small text-slate-300 ring-1 ring-line hover:bg-white/5 hover:text-slate-100 disabled:opacity-40"
             >
-              <Undo2 className="size-3.5" /> Undo last turn
+              <Undo2 className="size-3.5" /> <span className="hidden 2xl:inline">Undo last turn</span>
             </button>
           )}
           <ProviderSwitcher backend={backend} hermes={hermes} onSwitched={onStatusChanged} onOpenControl={() => onOpenControl("providers")} />

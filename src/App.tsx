@@ -209,13 +209,17 @@ function Studio() {
 
   const [noticeTarget, setNoticeTarget] = useState<{ id: string; nonce: number } | null>(null);
   const noticeNonce = useRef(0);
-  const go = useCallback((target: View, notice?: Notice) => {
-    setNoticeTarget(notice ? { id: notice.entity_id, nonce: ++noticeNonce.current } : null);
+  const open = useCallback((target: View, focus: { id: string; nonce: number } | null) => {
+    setNoticeTarget(focus);
     // A link to a screen that does not exist must never leave a blank window: show Diagnostics.
     const v: View = isView(target) ? target : "diagnostics";
     setView(v);
     setVisited((s) => (s.has(v) ? s : new Set(s).add(v)));
   }, []);
+  const go = useCallback(
+    (target: View, notice?: Notice) => open(target, notice ? { id: notice.entity_id, nonce: ++noticeNonce.current } : null),
+    [open],
+  );
 
   // A guide's "Read more" opens one Help document from any view.
   const [helpDoc, setHelpDoc] = useState<{ path: string; nonce: number } | null>(null);
@@ -239,6 +243,16 @@ function Studio() {
     window.addEventListener("agentos:go", onGo);
     return () => window.removeEventListener("agentos:go", onGo);
   }, [go]);
+
+  // A row that names a record (a goal on Today) opens that record, not just its screen.
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const d = (e as CustomEvent<{ view: string; id: string }>).detail;
+      if (d?.view && d?.id) open(d.view as View, { id: d.id, nonce: ++noticeNonce.current });
+    };
+    window.addEventListener("agentos:open", onOpen);
+    return () => window.removeEventListener("agentos:open", onOpen);
+  }, [open]);
 
   // Any screen can open a folder (and a file in it) in the Explorer.
   useEffect(() => {

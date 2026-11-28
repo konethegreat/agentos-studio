@@ -3,6 +3,11 @@ import { errorText } from "./api";
 
 export type RecordTarget = { id: string; nonce: number };
 
+/** Open a view focused on one record, the same panel a notification opens. */
+export function openRecord(view: string, id: string) {
+  window.dispatchEvent(new CustomEvent("agentos:open", { detail: { view, id } }));
+}
+
 export function useRecordTarget<T>(target: RecordTarget | null, read: (id: string) => Promise<T | null>) {
   const [result, setResult] = useState<{ target: RecordTarget; record: T | null; error: string | null } | null>(null);
   const [revision, setRevision] = useState(0);
