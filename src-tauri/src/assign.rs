@@ -211,6 +211,13 @@ pub fn set_deferred(id: &str, until: i64) -> anyhow::Result<()> {
     crate::store::kv_set(&c, &kv_key("defer", id), &until.to_string())
 }
 
+/// Forget a wait so the next scheduler pass tries the mission again.
+pub fn clear_deferred(id: &str) {
+    if let Ok(c) = crate::store::open() {
+        let _ = crate::store::kv_delete(&c, &kv_key("defer", id));
+    }
+}
+
 /// Resolve an `auto` mission's agent now, with live cards. Records the decision in the exchange
 /// log; a deferral is recorded once per wait.
 pub fn resolve(m: &Mission) -> anyhow::Result<String> {

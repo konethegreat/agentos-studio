@@ -347,6 +347,67 @@ fn dispatch_order(queued: Vec<&Mission>) -> Vec<&Mission> {
     q
 }
 
+/// A wait records the quota state at the moment work was held. Quota can come back early (a
+/// top-up, or the canary reopening a lane), and the scheduler skips held missions, so nothing
+/// retried them: they would sit for days behind a reset that no longer applies. True when the
+/// current decision for a held mission is no longer a wait. Pure.
+fn wait_released(
+    m: &Mission,
+    lanes: &[crate::quota_grid::Lane],
+    cards: &[crate::agents::AgentCard],
+    history: &[Mission],
+    urgent: bool,
+    now: i64,
+) -> bool {
+    if m.agent.trim().eq_ignore_ascii_case(crate::assign::AUTO) {
+        return matches!(
+            crate::assign::assign(m, cards, history, urgent, now),
+            crate::assign::Assignment::Agent { .. }
+        );
+    }
+    // Only a Hermes mission on its unpinned model can carry a quota-grid hold; every other
+    // agent's wait comes from somewhere else and is left alone.
+    missions::uses_kanban(m)
+        && m.model.trim().is_empty()
+        && !matches!(
+            crate::quota_grid::steer(lanes, now),
+            crate::quota_grid::Steer::Hold { .. }
+        )
+}
+
+/// Clear the waits whose condition has ended, so the same pass can start them again.
+fn revalidate_waits(all: &[Mission], now: i64) {
+    let held: Vec<&Mission> = all
+        .iter()
+        .filter(|m| m.status == "queued")
+        .filter(|m| crate::assign::deferred_until(&m.id).is_some_and(|t| t > now))
+        .collect();
+    if held.is_empty() {
+        return;
+    }
+    let lanes = crate::quota_grid::lanes(false);
+    let cards = if held
+        .iter()
+        .any(|m| m.agent.trim().eq_ignore_ascii_case(crate::assign::AUTO))
+    {
+        crate::agents::cards(false)
+    } else {
+        Vec::new()
+    };
+    for m in held {
+        if wait_released(m, &lanes, &cards, all, crate::assign::urgent(&m.id), now) {
+            crate::assign::clear_deferred(&m.id);
+            let _ = crate::agent_log::record(&crate::agent_log::NewEvent {
+                mission_id: Some(&m.id),
+                kind: "assign",
+                from_agent: "agentos-studio",
+                summary: "the wait's lane is open again, so the mission is tried now",
+                ..Default::default()
+            });
+        }
+    }
+}
+
 /// Which queued missions may start now, never past the global cap. Per repository: with
 /// `per_repo` 1 a mission runs alone in its repository; above 1, up to `per_repo` missions share
 /// it, each in its own worktree (kanban worktrees for Hermes, Studio worktrees for the rest). Pure.
@@ -667,6 +728,8 @@ pub fn tick(v: &Vault) -> TickReport {
         let now = chrono::Utc::now().timestamp();
         // A mission whose goal was stopped can never start again; stop it with the goal.
         stop_orphaned_queued(&all);
+        // A wait is a snapshot of the quota; release the ones whose lane is back.
+        revalidate_waits(&all, now);
         let mut goal_cache: std::collections::HashMap<String, Option<crate::goals::Goal>> =
             std::collections::HashMap::new();
         // A mission the router deferred to a quota reset waits; it does not take a slot.
@@ -932,6 +995,73 @@ mod tests {
             updated_at: 0,
             verify: None,
         }
+    }
+
+    fn lane(open: bool) -> crate::quota_grid::Lane {
+        crate::quota_grid::Lane {
+            provider: "antigravity-subscription-directsdk".into(),
+            model: "gemini-4-hydrogen-medium".into(),
+            primary: true,
+            headroom_pct: Some(if open { 78.0 } else { 0.0 }),
+            resets_at: None,
+            exhausted_until: None,
+            open,
+            why: "test lane".into(),
+        }
+    }
+
+    fn flat_card(agent: &str, used: f64) -> crate::agents::AgentCard {
+        let quota = crate::agents::parse_usage(
+            &format!(r#"{{"windows":[{{"label":"Current session","used_percent":{used},"resets_at":"2026-12-01T16:03:03+00:00"}}]}}"#),
+            0,
+        )
+        .expect("usage parses");
+        crate::agents::build(
+            agent,
+            &crate::agents::Inputs {
+                installed: true,
+                provider: "claude-subscription".into(),
+                quota,
+                hub_identity: true,
+                ..Default::default()
+            },
+        )
+    }
+
+    #[test]
+    fn a_quota_wait_is_released_when_its_lane_reopens() {
+        let now = 1_796_000_000;
+        let mut hermes = m("M-1", "a", "queued");
+        assert!(
+            wait_released(&hermes, &[lane(true)], &[], &[], false, now),
+            "an open lane means the held Hermes mission is tried now"
+        );
+        assert!(
+            !wait_released(&hermes, &[lane(false)], &[], &[], false, now),
+            "a closed lane keeps the mission waiting"
+        );
+        hermes.model = "gemini-4-hydrogen-medium".into();
+        assert!(
+            !wait_released(&hermes, &[lane(true)], &[], &[], false, now),
+            "a pinned model never carries a quota-grid wait"
+        );
+    }
+
+    #[test]
+    fn an_auto_wait_is_released_when_a_flat_plan_has_room_again() {
+        let now = 1_796_000_000;
+        let mut auto = m("M-2", "a", "queued");
+        auto.agent = "auto".into();
+        let room = [flat_card("claude-code", 10.0)];
+        assert!(
+            wait_released(&auto, &[], &room, &[], false, now),
+            "headroom on a flat plan releases the router's wait"
+        );
+        let spent = [flat_card("claude-code", 99.9)];
+        assert!(
+            !wait_released(&auto, &[], &spent, &[], false, now),
+            "a plan still spent keeps the wait"
+        );
     }
 
     #[test]
