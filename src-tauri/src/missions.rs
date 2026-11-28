@@ -172,6 +172,94 @@ pub fn list(limit: usize) -> Result<Vec<Mission>> {
     Ok(list_rows(limit)?.into_iter().flatten().collect())
 }
 
+/// A mission plus the scheduler state the board shows for it. Kept apart from `Mission` so the
+/// stored row stays the only shape the rest of the code works with.
+#[derive(Debug, Clone, Serialize)]
+pub struct MissionView {
+    #[serde(flatten)]
+    pub mission: Mission,
+    /// For a queued mission the scheduler deferred: when it tries again (epoch seconds).
+    pub wait_until: Option<i64>,
+    /// Why the scheduler deferred it, from the last `defer` exchange event.
+    pub wait_reason: Option<String>,
+}
+
+pub fn list_with_waits(limit: usize) -> Result<Vec<MissionView>> {
+    Ok(wrap(list(limit)?))
+}
+
+pub fn view(id: &str) -> Result<Option<MissionView>> {
+    Ok(get(id)?.map(|m| wrap(vec![m]).remove(0)))
+}
+
+/// Attach the deferral key (the epoch) and the last `defer` event (the reason) to queued
+/// missions. A deferral already in the past is ignored: the scheduler treats it as released.
+fn wrap(rows: Vec<Mission>) -> Vec<MissionView> {
+    if !rows.iter().any(|m| m.status == "queued") {
+        return rows
+            .into_iter()
+            .map(|mission| MissionView {
+                mission,
+                wait_until: None,
+                wait_reason: None,
+            })
+            .collect();
+    }
+    let (untils, reasons) = waits();
+    rows.into_iter()
+        .map(|mission| {
+            let wait_until = untils.get(&mission.id).copied();
+            let wait_reason = wait_until.and_then(|_| reasons.get(&mission.id).cloned());
+            MissionView {
+                mission,
+                wait_until,
+                wait_reason,
+            }
+        })
+        .collect()
+}
+
+/// Future deferrals (kv `mission.defer.<id>`) and the last recorded reason per mission.
+fn waits() -> (
+    std::collections::HashMap<String, i64>,
+    std::collections::HashMap<String, String>,
+) {
+    let mut untils = std::collections::HashMap::new();
+    let mut reasons = std::collections::HashMap::new();
+    let Ok(c) = store::open() else {
+        return (untils, reasons);
+    };
+    let now = now();
+    if let Ok(mut st) = c.prepare("SELECT key, value FROM kv WHERE key LIKE 'mission.defer.%'") {
+        if let Ok(it) = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+            for (key, value) in it.flatten() {
+                if let (Some(id), Ok(until)) =
+                    (key.strip_prefix("mission.defer."), value.parse::<i64>())
+                {
+                    if until > now {
+                        untils.insert(id.to_string(), until);
+                    }
+                }
+            }
+        }
+    }
+    if untils.is_empty() {
+        return (untils, reasons);
+    }
+    if let Ok(mut st) = c.prepare(
+        "SELECT mission_id, summary FROM agent_events
+         WHERE kind = 'defer' AND mission_id IS NOT NULL
+         ORDER BY id DESC",
+    ) {
+        if let Ok(it) = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+            for (id, summary) in it.flatten() {
+                reasons.entry(id).or_insert(summary);
+            }
+        }
+    }
+    (untils, reasons)
+}
+
 pub(crate) fn list_checked(limit: usize) -> Result<Vec<Mission>> {
     Ok(list_rows(limit)?
         .into_iter()
@@ -861,6 +949,68 @@ mod tests {
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].id, m.id);
             assert_eq!(rows[0].status, "running");
+        });
+    }
+
+    #[test]
+    fn queued_missions_report_their_wait_until_and_reason() {
+        with_db(|| {
+            let m = create(
+                "r",
+                "goal",
+                "tests pass",
+                "implementer",
+                "auto",
+                "",
+                "",
+                0.0,
+            )
+            .unwrap();
+            let until = store::now() + 3600;
+            crate::assign::set_deferred(&m.id, until).unwrap();
+            crate::agent_log::record(&crate::agent_log::NewEvent {
+                mission_id: Some(&m.id),
+                kind: "defer",
+                from_agent: "router",
+                summary: "the flat subscriptions are out of headroom",
+                ..Default::default()
+            })
+            .unwrap();
+            let row = list_with_waits(10)
+                .unwrap()
+                .into_iter()
+                .find(|r| r.mission.id == m.id)
+                .expect("queued mission is listed");
+            assert_eq!(row.wait_until, Some(until));
+            assert_eq!(
+                row.wait_reason.as_deref(),
+                Some("the flat subscriptions are out of headroom")
+            );
+        });
+    }
+
+    #[test]
+    fn a_deferral_already_in_the_past_is_not_reported_as_a_wait() {
+        with_db(|| {
+            let m = create(
+                "r",
+                "goal",
+                "tests pass",
+                "implementer",
+                "auto",
+                "",
+                "",
+                0.0,
+            )
+            .unwrap();
+            crate::assign::set_deferred(&m.id, store::now() - 60).unwrap();
+            let row = list_with_waits(10)
+                .unwrap()
+                .into_iter()
+                .find(|r| r.mission.id == m.id)
+                .expect("queued mission is listed");
+            assert_eq!(row.wait_until, None);
+            assert_eq!(row.wait_reason, None);
         });
     }
 

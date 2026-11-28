@@ -1115,13 +1115,13 @@ pub async fn set_router_auto(on: bool) -> CmdResult<()> {
 }
 
 #[tauri::command]
-pub async fn list_missions(limit: Option<usize>) -> CmdResult<Vec<crate::missions::Mission>> {
-    blocking(move || crate::missions::list(limit.unwrap_or(100))).await
+pub async fn list_missions(limit: Option<usize>) -> CmdResult<Vec<crate::missions::MissionView>> {
+    blocking(move || crate::missions::list_with_waits(limit.unwrap_or(100))).await
 }
 
 #[tauri::command]
-pub async fn mission_detail(id: String) -> CmdResult<Option<crate::missions::Mission>> {
-    blocking(move || crate::missions::get(&id)).await
+pub async fn mission_detail(id: String) -> CmdResult<Option<crate::missions::MissionView>> {
+    blocking(move || crate::missions::view(&id)).await
 }
 
 /// Create the bus task that does the work, then mark the mission running.
