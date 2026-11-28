@@ -728,7 +728,7 @@ Studio copies built from source (running out of `target\release`) are not replac
 
 ## Command palette and keyboard
 
-`Ctrl+K` opens the command palette: every screen, new terminals, Hermes diagnostics, update checks and more. `Alt+1` to `Alt+9` switch screens, `` Ctrl+` `` toggles the terminal, F2 renames in the chat tree.
+`Ctrl+K` opens the command palette: every screen, new terminals, Hermes diagnostics, update checks and more. `Alt+1` to `Alt+7` switch groups, `` Ctrl+` `` toggles the terminal, F2 renames in the chat tree.
 
 ## Themes
 

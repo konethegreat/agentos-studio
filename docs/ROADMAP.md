@@ -422,7 +422,7 @@ Depends on: Phase B (every agent runs headless in its own worktree, per-agent hu
 User guide: `docs/AGENTS.md`.
 
 - Agent registry: one card per agent (how it starts, strengths, tools, cost model, quota headroom
-  from `hermes usage`, measured approvals, health) on Work > Agents and through the `agents` hub
+  from `hermes usage`, measured approvals, health) on Fleet > Agents and through the `agents` hub
   tool; `studio.db` schema 9 adds the exchange log (`agent_events`) and `missions.kind` (#73).
 - Handoff packets: hub tool `handoff`; Studio builds the packet (summary, next step, acceptance,
   diff so far, failing checks, recall, project brief) and the receiver starts in the same worktree
@@ -1042,7 +1042,7 @@ Hermes feature; do not remove a Studio feature that covers non-Hermes agents.
   `routing.json` was documented as filling blank missions but was never applied at creation.
 - Shipped: two-way Notion missions board (proposals and cancels in, rows out, ledger); verified
   against the real workspace by `tests/live/live_notion_sync.rs`.
-- Shipped: Computer Use view (Work > Computer Use); verified read-only against the real install by
+- Shipped: Computer Use view (Fleet > Computer Use); verified read-only against the real install by
   `tests/live/live_computer_use.rs`.
 
 ## Beyond 1.3 (planned)

@@ -505,7 +505,7 @@ function GoalPanel({
               </Button>
             )}
             {goal.status === "awaiting" && (
-              <Button size="sm" variant="primary" busy={busy} icon={<CheckCircle2 className="size-3.5" />} onClick={onApprove} title="Let the goal run. At Watch each mission still waits for its Start click in Mission Control.">
+              <Button size="sm" variant="primary" busy={busy} icon={<CheckCircle2 className="size-3.5" />} onClick={onApprove} title="Let the goal run. At Watch each mission still waits for its Start click in Missions.">
                 Approve plan
               </Button>
             )}

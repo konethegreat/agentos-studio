@@ -147,7 +147,7 @@ export function Timeline() {
 
       <section className="min-w-0 flex-1 overflow-y-auto p-6">
         {!picked ? (
-          <Empty icon={<History className="size-6" />} title="No mission picked" hint="Queue a mission in Mission Control; its path appears here." />
+          <Empty icon={<History className="size-6" />} title="No mission picked" hint="Queue a mission in Missions; its path appears here." />
         ) : !tl ? (
           <p className="text-sm text-slate-500">Building the timeline...</p>
         ) : (

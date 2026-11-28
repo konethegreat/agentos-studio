@@ -63,7 +63,7 @@ project brief. The receiver starts warm; see [Agents](AGENTS.md#handoff-packets)
 **Hub identity.** A token that lets an agent write to the hub. Without one the agent can read but
 not claim, complete or remember, and Agents shows it as read only.
 
-**Kanban.** Hermes's own task board format, used for planning and for the Mission Control board.
+**Kanban.** Hermes's own task board format, used for planning and for the Agent Bus board in Missions.
 Studio reads and writes it through the `hermes kanban` command.
 
 **MCP (Model Context Protocol).** The standard way agents call tools and connect to servers.

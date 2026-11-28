@@ -6,7 +6,7 @@ is written to one log (`studio.db` table `agent_events`, schema 9) that the run 
 
 ## The agent registry
 
-Work > Agents shows one card per agent, and the `agents` hub tool returns the same cards, so an agent
+Fleet > Agents shows one card per agent, and the `agents` hub tool returns the same cards, so an agent
 choosing who to hand work to sees what the owner sees.
 
 | Field | Where it comes from |

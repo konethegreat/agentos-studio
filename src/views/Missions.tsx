@@ -518,7 +518,7 @@ export function Missions({ repos, target = null }: { repos: string[]; target?: R
             <input
               value={form.goal}
               onChange={(e) => setForm({ ...form, goal: e.target.value })}
-              placeholder="Add a missions board to Mission Control"
+              placeholder="Add a missions board to the Missions view"
               className="mt-1 h-8 w-full rounded-lg bg-white/[0.03] px-2 text-xs text-slate-200 outline-none ring-1 ring-line focus:ring-emerald-500/40"
             />
           </label>

@@ -1,6 +1,6 @@
 # Computer Use
 
-Work > Computer Use shows what Hermes did on your desktop and lets you switch it on or off.
+Fleet > Computer Use shows what Hermes did on your desktop and lets you switch it on or off.
 
 Hermes owns the capability: its `computer_use` toolset sees the screen and drives the mouse and
 keyboard through cua-driver. Studio reads that state and changes it only through Hermes' commands.
