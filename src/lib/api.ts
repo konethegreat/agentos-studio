@@ -596,6 +596,10 @@ export interface Mission {
   updated_at: number;
   /** `hermes verify --json` from the repository, recorded before review. */
   verify: string | null;
+  /** For a queued mission the scheduler deferred: when it tries again (epoch seconds). */
+  wait_until: number | null;
+  /** Why the scheduler deferred it, from the last defer exchange event. */
+  wait_reason: string | null;
 }
 
 /** Phase D: a runnable done check on a goal. */

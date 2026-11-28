@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ChevronDown, ChevronRight, ClipboardCheck, GitMerge, Pause, Play, Plus, ShieldCheck, Sparkles, Zap } from "lucide-react";
+import { ChevronDown, ChevronRight, ClipboardCheck, GitMerge, Pause, Play, Plus, Search, ShieldCheck, Sparkles, Zap } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { api, errorText, type AutomationStatus, type BudgetStatus, type InstalledAgent, type Mission } from "../lib/api";
 import { useToast } from "../components/Toasts";
@@ -18,6 +18,28 @@ const STATUS_STYLE: Record<string, string> = {
 };
 
 const ROLES = ["planner", "implementer", "reviewer", "gatekeeper", "memory"];
+
+type MissionFilter = "all" | "waiting" | "running" | "review" | "blocked" | "done";
+
+/** A queued mission explains itself: the deferral the scheduler recorded, or what it waits on. */
+function waitNote(m: Mission, automationsOn: boolean | null): { text: string; title: string; waiting: boolean } | null {
+  if (m.status !== "queued" || automationsOn === null) return null;
+  if (m.wait_until && m.wait_until * 1000 > Date.now()) {
+    const at = new Date(m.wait_until * 1000);
+    const today = at.toDateString() === new Date().toDateString();
+    const when = at.toLocaleString(undefined, today ? { hour: "2-digit", minute: "2-digit" } : { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    const reason = m.wait_reason ?? "the scheduler deferred it";
+    return { text: `waiting until ${when}: ${reason}`, title: reason, waiting: true };
+  }
+  if (automationsOn) {
+    return {
+      text: "queued, the scheduler is trying it",
+      title: "The scheduler tries queued missions on each pass, about once a minute. A mission that cannot start gets a deferral with its reason.",
+      waiting: false,
+    };
+  }
+  return { text: "automations off", title: "Automations are off, so this mission starts only when you dispatch it or run a pass.", waiting: false };
+}
 
 /**
  * Missions are the unit that may authorise a merge. A chat never can: a second agent has to
@@ -55,6 +77,23 @@ export function Missions({ repos, target = null }: { repos: string[]; target?: R
     void api.agentPacksInstalled().then(setPacks).catch(() => undefined);
   }, []);
   const [kinds, setKinds] = useState<Record<string, string>>({});
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<MissionFilter>("all");
+  const q = query.trim().toLowerCase();
+  const matches = (m: Mission) => !q || [m.id, m.goal, m.repo, m.agent].some((v) => (v ?? "").toLowerCase().includes(q));
+  const inFilter = (m: Mission) =>
+    filter === "all" ||
+    (filter === "waiting" ? m.status === "queued" : filter === "done" ? m.status === "done" || m.status === "failed" : m.status === filter);
+  const shown = listed.filter((m) => inFilter(m) && matches(m));
+  const count = (s: Mission["status"]) => listed.filter((m) => m.status === s).length;
+  const filters: { id: MissionFilter; label: string; n: number }[] = [
+    { id: "all", label: "All", n: listed.length },
+    { id: "waiting", label: "Waiting", n: count("queued") },
+    { id: "running", label: "Running", n: count("running") },
+    { id: "review", label: "Review", n: count("review") },
+    { id: "blocked", label: "Blocked", n: count("blocked") },
+    { id: "done", label: "Finished", n: count("done") + count("failed") },
+  ];
 
   const [loaded, setLoaded] = useState(false);
   const [pins, setPins] = useState<Record<string, { provider: string; model: string; source: string; reason: string; shadow?: string }>>({});
@@ -518,7 +557,7 @@ export function Missions({ repos, target = null }: { repos: string[]; target?: R
             <input
               value={form.goal}
               onChange={(e) => setForm({ ...form, goal: e.target.value })}
-              placeholder="Add a missions board to the Missions view"
+placeholder="What should the agent do? One clear outcome."
               className="mt-1 h-8 w-full rounded-lg bg-white/[0.03] px-2 text-xs text-slate-200 outline-none ring-1 ring-line focus:ring-emerald-500/40"
             />
           </label>
@@ -624,8 +663,40 @@ export function Missions({ repos, target = null }: { repos: string[]; target?: R
       )}
 
       {listed.length > 0 && (
-        <ul className="max-h-56 overflow-y-auto border-t border-line/60">
-          {listed.map((m) => (
+        <div className="flex flex-wrap items-center gap-1.5 px-4 pb-2">
+          <label className="relative mr-1">
+            <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-slate-500" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search missions"
+              aria-label="Search missions"
+              className="h-7 w-48 rounded-lg border border-line bg-card pl-7 pr-2 text-small text-slate-200 outline-none focus:border-emerald-500/50"
+            />
+          </label>
+          {filters.map((f) => (
+            <button
+              key={f.id}
+              onClick={() => setFilter(f.id)}
+              className={`inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-caption ring-1 transition-colors ${
+                filter === f.id ? "bg-emerald-500/10 text-emerald-300 ring-emerald-500/30" : "text-slate-400 ring-line hover:bg-white/[0.04]"
+              }`}
+            >
+              {f.label}
+              <span className="font-mono text-2xs text-slate-500">{f.n}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {listed.length > 0 && shown.length === 0 && (
+        <p className="px-4 pb-3 text-small text-slate-500">No mission matches this search or filter.</p>
+      )}
+
+      {shown.length > 0 && (
+        <ul className="max-h-64 overflow-y-auto border-t border-line/60">
+          {shown.map((m) => {
+            const wait = waitNote(m, auto ? auto.enabled : null);
+            return (
             <li key={m.id} className={`flex flex-wrap items-center gap-2 px-4 py-1.5 text-small ${m.id === target?.id ? "bg-emerald-500/5" : ""}`}>
               <span className="font-mono text-caption text-slate-500">{m.id}</span>
               <span className={`rounded-full px-1.5 py-0.5 text-2xs font-medium ring-1 ${STATUS_STYLE[m.status] ?? STATUS_STYLE.queued}`}>
@@ -634,6 +705,11 @@ export function Missions({ repos, target = null }: { repos: string[]; target?: R
               <span className="truncate text-slate-200" title={m.goal}>
                 {m.goal}
               </span>
+              {wait && (
+                <span className={`min-w-0 max-w-[22rem] truncate text-caption ${wait.waiting ? "text-amber-200/90" : "text-slate-500"}`} title={wait.title}>
+                  {wait.text}
+                </span>
+              )}
               <span className="hidden shrink-0 text-slate-500 md:inline">{m.repo}</span>
               {kinds[m.id] === "decision" && (
                 <span className="shrink-0 rounded-full bg-indigo-500/10 px-1.5 py-0.5 text-2xs text-indigo-200 ring-1 ring-indigo-500/25" title="Decided by a council of agents">
@@ -764,7 +840,8 @@ export function Missions({ repos, target = null }: { repos: string[]; target?: R
                 )}
               </div>
             </li>
-          ))}
+          );
+          })}
         </ul>
       )}
     </section>
