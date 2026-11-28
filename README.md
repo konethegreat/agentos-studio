@@ -36,6 +36,27 @@ Wiring a multi-agent setup by hand means hours of `PATH` fixes, CLI installs, OA
 - **Safety.** Per-action permission policies (allow, ask, deny) enforced in the Rust core, approval prompts for anything destructive, and an audit log.
 - **Agent Bus, fleet manager and constitution studio.** The live queue board over your vault with mission search, status filters and a waiting line that names the reason a mission has not started, rule sync for every local repository, and one-click broadcast of your agent constitution, all from v0.1.
 
+## What is new in 2.6.9
+
+The board tells you the truth, and the shell is calmer.
+
+- **The Agent Bus and Missions board say why work is not running.** A queued mission the
+  scheduler deferred now shows the time and the reason ("waiting until 11:00 PM: the flat
+  subscriptions are out of headroom"), a mission the scheduler is still trying says so, and
+  automations off is named. The reason comes from the deferral the scheduler already writes,
+  so nothing new is stored.
+- **Search and status filters on both boards.** Filter missions by All, Waiting, Running,
+  Review, Blocked and Finished with live counts, or search by id, goal, repository and agent.
+  The Agent Bus gets the same search, a "No match" empty state and a worker count.
+- **One clear action per task card.** Cards lead with Run in Hermes (or the assigned agent), a
+  Running chip, or Spec and logs; run in the other agent, move state and open logs sit behind a
+  More actions menu.
+- **A seven-place rail and a larger type floor.** Today, Chat, Work, Fleet, Code, Brain and System
+  each carry one job, the items inside a place appear as a labeled list instead of an icon row,
+  and the smallest text was raised to 11px so it reads at a normal viewing distance.
+- **Quota waits are released when the lane reopens.** The scheduler revalidates a deferral each
+  pass and clears it once headroom returns, instead of always waiting out the full window.
+
 ## What is new in 2.6.8
 
 Artifacts are built from a description, not from templates.
