@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Troubleshooting guide
+    url: https://github.com/konethegreat/agentos-studio/blob/main/docs/TROUBLESHOOTING.md
+    about: Setup, updater and sign-in problems with fixes.
+  - name: Report a security vulnerability
+    url: https://github.com/konethegreat/agentos-studio/security/advisories/new
+    about: Private report. Never open a public issue for a vulnerability.
