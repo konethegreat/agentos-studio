@@ -213,6 +213,22 @@ pub fn list_in(c: &Connection, now: i64) -> Result<Vec<Notice>> {
             });
         }
     }
+    // A GitHub sign-in that expired or was revoked: pushes, reviews and merges fail until the
+    // owner signs in again, so one notice stands until a gh call succeeds.
+    if let Some(at) = crate::github::auth_broken_in(c) {
+        out.push(Notice {
+            id: format!("connection.github-auth.{at}"),
+            entity_id: "github".into(),
+            repo: None,
+            kind: "connection".into(),
+            title: "GitHub: sign-in expired".into(),
+            detail: "Pushes, reviews and merges fail until you sign in again. Run gh auth refresh -h github.com in a terminal, then open GitHub and press Refresh.".into(),
+            view: "github".into(),
+            at,
+            unread: at > read_until,
+            open: true,
+        });
+    }
     for notice in &mut out {
         notice.unread &= !read_ids.contains(&notice.id);
     }
@@ -371,6 +387,21 @@ mod tests {
         let later = list_in(&c, t + WINDOW_SECS + 100).unwrap();
         let kinds: Vec<_> = later.iter().map(|n| n.kind.as_str()).collect();
         assert_eq!(kinds, ["mission_blocked", "question"]);
+    }
+
+    #[test]
+    fn a_dead_github_sign_in_is_a_notice_until_it_is_fixed() {
+        let c = store::test_conn();
+        let t = 1_800_000_000;
+        store::kv_set(&c, crate::github::AUTH_BROKEN_KEY, &(t + 5).to_string()).unwrap();
+        let n = list_in(&c, t + 10).unwrap();
+        assert_eq!(n.len(), 1);
+        assert_eq!(n[0].kind, "connection");
+        assert_eq!(n[0].view, "github");
+        assert!(n[0].open && n[0].title.contains("GitHub"));
+        assert!(n[0].detail.contains("gh auth refresh -h github.com"));
+        store::kv_delete(&c, crate::github::AUTH_BROKEN_KEY).unwrap();
+        assert!(list_in(&c, t + 10).unwrap().is_empty());
     }
 
     #[test]

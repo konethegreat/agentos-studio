@@ -23,15 +23,26 @@ A repository can commit the model choices its team agrees on, so nobody has to r
 
 Claude Code mission workers run `claude -p --permission-mode acceptEdits` in the mission's worktree,
 which allows file edits there and nothing else. Shell commands need an allow rule, because a
-headless session has nobody to ask. Every worker gets `mcp__agentos-hub`, `Bash(git *)` and
-`Bash(gh pr *)`, which is enough to commit, push and open the pull request. A repository adds what
-its own checks need:
+headless session has nobody to ask. Every worker gets `mcp__agentos-hub`, `Bash(git *)`,
+`Bash(gh auth status*)` and `Bash(gh pr *)`, which is enough to commit, push and open the pull
+request, and to check that the GitHub sign-in still works. A repository adds what its own checks
+need:
 
 ```json
 {
   "allowed_tools": ["Bash(npm test*)", "Bash(cargo *)"]
 }
 ```
+
+When a `gh` call fails because the sign-in expired or was revoked (a keyring token `gh` no longer
+accepts, `HTTP 401: Bad credentials`, or a push rejected for `Invalid username or token`), Studio
+reports the fix instead of the raw command output: "GitHub sign-in is expired or was revoked. Run
+`gh auth refresh -h github.com` in a terminal, then retry." A mission blocked on that reason, and a
+GitHub notice in Today, carry the same sentence until the first working `gh` call clears it.
+
+While the marker is set the scheduler starts no new mission and skips automatic review: no worker
+could push or read the pull request its mission ends with, so a run would only burn tokens. Queued
+work resumes on the first pass after a working `gh` call, and nothing is lost or failed meanwhile.
 
 - Each `Bash(...)` rule is also passed as `PowerShell(...)`: Claude Code on Windows runs shell
   commands through either tool, and a rule for only one of them is denied half the time.
