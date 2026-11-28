@@ -98,3 +98,12 @@ Each slice ships as its own pull request: the rail regroup and type floor first,
 loop focus pass, then the board truth pass, then per-view cleanups. Every slice runs `npm run
 build`, the dash gate and the affected Rust suites, and is checked visually in both themes before
 it is opened for review.
+
+## Delivered
+
+- Slice 1 (PR #244): rail regrouped into seven places, 11 px type floor.
+- Slice 2 (PR #245): Agent Bus board truth. Renamed tab, wait reason and wait time on queued
+  cards, search and filter chips with counts, one primary card action plus a More actions menu.
+- Slice 3 (PR #247): daily loop focus. One fleet pause (the status bar), one running list
+  (Running agents), goal rows open the goal in Goals, the digest controls move to Reports, and
+  the report summary tiles are a toggle filter.

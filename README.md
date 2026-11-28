@@ -200,12 +200,13 @@ An orchestrator that keeps the fleet moving without you, a report feed to read i
   routed, reviewed, merged, blocked and unstuck, start failures, escalations the orchestrator
   answered, autonomy passes, digests, fleet reports and applied updates. A new **Reports** view
   under Work is a read-only feed with kind and repository filters, a "since you last looked"
-  summary, and unread counts, which drive the new badge on the Work icon. Reading it marks it read.
+  summary whose repository tiles toggle the filter, and unread counts, which drive the new badge on
+  the Work icon. Reading it marks it read. The digest schedule and **Send now** sit here too.
 - **Today leads with the orchestrator.** The "Waiting on you" card is gone. Today shows the
   orchestrator's state, its running, queued, blocked and answered counts, the schedule (digest
   times, next Studio check, the weekly ship), the work that is in flight now, and a link into the
-  reports feed. Goals keeps a **Needs you** card for the Law 1 escalations the orchestrator will not
-  answer, plus the goals you chose to hold.
+  reports feed. A goal row opens that goal in Goals. Goals keeps a **Needs you** card for the Law 1
+  escalations the orchestrator will not answer, plus the goals you chose to hold.
 - **Update flow fixed.** Applying an update no longer asks for an approval object, so the path is
   the same from the banner, the StatusBar chip and the Update Center: one click, download, verify,
   install, relaunch. AgentOS Studio checks on start, every three hours and when the window regains
@@ -515,12 +516,13 @@ nothing needs you it says so plainly. Four tiles count what is running, queued, 
 answered today, and the schedule line shows the digest times, the next Studio update check and the
 weekly ship.
 
-- **Working now** lists the missions the fleet is running or holding in review, with their agent and
-  when they last moved, and points to the full **Reports** feed for the history.
-- **Goals in progress** shows each goal's missions done against missions planned, a budget bar, its autonomy level and its spend.
-- **Running agents** lists the missions being worked on now and the worker processes this machine started.
+- **Goals in progress** shows each goal's missions done against missions planned, a budget bar, its autonomy level and its spend. A row opens that goal in Goals, the same focused panel a notification opens.
+- **Running agents** is the one list of missions being worked on now, plus the worker processes this machine started.
 - **Spend** totals metered spend across goals and says plainly that flat subscriptions are not counted.
-- **Last digest** renders the newest note from `04_Agent_Engine/digests` as written.
+- **Last digest** renders the newest note from `04_Agent_Engine/digests` as written. The digest schedule and **Send now** live in Reports, next to the digest entries they produce.
+
+The status bar holds the one fleet pause control: paused, nothing new starts or merges and Hermes
+stops its own cron, kanban and gateway work; running work finishes.
 
 ## Hermes Chat Studio
 
