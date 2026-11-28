@@ -291,6 +291,42 @@ pub fn http_text(url: &str) -> Result<String> {
         .with_context(|| format!("reading {url}"))
 }
 
+/// A GitHub API reply. `GITHUB_TOKEN` or `GH_TOKEN` raises the anonymous rate limit, which is
+/// what makes every product show "Could not check" after a few checks in an hour. A non-2xx
+/// status carries the API message, so a rate limit reads as one instead of a parse failure.
+pub fn github_text(url: &str) -> Result<String> {
+    let mut req = agent()
+        .get(url)
+        .header("User-Agent", &user_agent())
+        .header(
+            "Accept",
+            "application/vnd.github+json, application/json, text/plain",
+        );
+    let token = ["GITHUB_TOKEN", "GH_TOKEN"]
+        .iter()
+        .find_map(|k| std::env::var(k).ok())
+        .filter(|t| !t.trim().is_empty());
+    if let Some(t) = token {
+        req = req.header("Authorization", format!("Bearer {}", t.trim()));
+    }
+    let mut res = req.call().with_context(|| format!("GET {url}"))?;
+    let status = res.status();
+    let text = res
+        .body_mut()
+        .with_config()
+        .limit(20 * 1024 * 1024)
+        .read_to_string()
+        .with_context(|| format!("reading {url}"))?;
+    if !status.is_success() {
+        let message = serde_json::from_str::<Value>(&text)
+            .ok()
+            .and_then(|v| v.get("message").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_else(|| text.chars().take(200).collect());
+        bail!("GitHub returned {}: {message}", status.as_u16());
+    }
+    Ok(text)
+}
+
 fn http_bytes(url: &str) -> Result<Vec<u8>> {
     let mut res = agent()
         .get(url)
@@ -331,7 +367,7 @@ pub struct Release {
 }
 
 pub fn releases(repo: &str) -> Result<Vec<Release>> {
-    let text = http_text(&format!(
+    let text = github_text(&format!(
         "https://api.github.com/repos/{repo}/releases?per_page=20"
     ))?;
     let mut list: Vec<Release> = serde_json::from_str(&text).context("parsing releases")?;
@@ -539,7 +575,17 @@ pub fn check_hermes() -> ProductUpdate {
             p.detail = format!("Could not check with hermes update --check: {why}");
         }
         HermesVerdict::Unknown => {
-            p.detail = "hermes update --check gave no verdict".into();
+            if let Some(n) = newest.clone().filter(|n| newer(n, &cur)) {
+                p.state = "available".into();
+                p.latest = Some(n);
+                p.detail = "The update channel gave no verdict; GitHub has a newer release.".into();
+            } else if newest.is_some() {
+                p.state = "up_to_date".into();
+                p.latest = current.clone();
+                p.detail = "The update channel gave no verdict; GitHub shows nothing newer than the installed build.".into();
+            } else {
+                p.detail = "hermes update --check gave no verdict".into();
+            }
         }
     }
     if p.state == "available" {
@@ -1198,7 +1244,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 /// Download the Studio installer for `version`, verify it, store it in `dir` and open it.
 fn install_studio_release(pg: &Progress, version: &str, dir: &Path) -> Result<PathBuf> {
     let tag = format!("v{}", version.trim_start_matches('v'));
-    let text = http_text(&format!(
+    let text = github_text(&format!(
         "https://api.github.com/repos/{STUDIO_REPO}/releases/tags/{tag}"
     ))?;
     let rel: Release = serde_json::from_str(&text).context("parsing the release")?;

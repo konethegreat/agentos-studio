@@ -19,6 +19,19 @@ project. Sessions that ran outside any repository (your home folder, a scratch o
 folder) stay in Unfiled. A chat you drag somewhere else stays there. Turn filing off with kv
 `org.auto_repo_folders` set to `0`.
 
+## Archiving idle chats
+
+A repository folder fills up with old chats. The orchestrator's archive sweep (`auto_archive.rs`,
+at most once an hour inside `orchestrator::pass`) archives repository chats that have been idle for
+the configured window, keeping the newest few visible: idle for 72 hours and keep the newest 3 per
+repository by default. It never touches a pinned chat (Studio or Hermes), a chat you placed by
+hand, a chat whose working directory is a `.worktrees/` checkout of a running mission, or a chat
+outside a repository. Archiving flips the Studio flag only; the conversation is untouched and
+**Unarchive** in the sidebar restores it. Every archived chat and a per-pass summary land in
+Reports as `chat.archived`. The switch and both numbers sit on the Today orchestrator card; the
+values live in kv `orchestrator.archive.enabled`, `orchestrator.archive.idle_hours` and
+`orchestrator.archive.keep_per_repo`.
+
 ## Context and compaction
 
 The usage strip above the conversation shows the model, how full the context window is, what the

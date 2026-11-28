@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowRight, BookOpenCheck, Bot, CircleDollarSign, FileText, Flag, RefreshCw, Stethoscope, Sunrise, Users } from "lucide-react";
+import { ArrowRight, Archive, BookOpenCheck, Bot, CircleDollarSign, FileText, Flag, RefreshCw, Stethoscope, Sunrise, Users } from "lucide-react";
 import {
   api,
   errorText,
@@ -14,7 +14,7 @@ import { studio, type OrchestratorStatus } from "../lib/studio";
 import { useUpdates } from "../components/Updates";
 import { Markdown } from "../components/Markdown";
 import { useToast } from "../components/Toasts";
-import { Badge, Button, Card, Empty } from "../components/ui";
+import { Badge, Button, Card, Empty, Toggle, inputClass } from "../components/ui";
 import { AGENT_COLOR, AGENT_LABEL, relativeTime } from "../lib/format";
 import { openRecord, useRecordTarget, type RecordTarget } from "../lib/nav";
 
@@ -161,6 +161,18 @@ export function Today({ target = null }: { target?: RecordTarget | null }) {
     }
   }
 
+  async function saveArchive(enabled: boolean, idleHours: number, keep: number) {
+    setBusy("archive");
+    try {
+      setOrch(await studio.orchestrator.setArchive(enabled, idleHours, keep));
+      toast("ok", enabled ? "Auto-archive on. Idle repository chats move to the archive." : "Auto-archive off.");
+    } catch (e) {
+      toast("error", errorText(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   const active = useMemo(() => (rows ?? []).filter((r) => IN_PROGRESS.includes(r.goal.status)), [rows]);
   const running = useMemo(() => missions.filter((m) => m.status === "running" || m.status === "review"), [missions]);
   const spent = useMemo(() => (rows ?? []).reduce((n, r) => n + r.spent_usd, 0), [rows]);
@@ -260,6 +272,52 @@ export function Today({ target = null }: { target?: RecordTarget | null }) {
                 <OrchStat label="Blocked" value={orch?.blocked ?? 0} tone={orch && orch.blocked > 0 ? "text-amber-300" : "text-slate-200"} />
                 <OrchStat label="Answered today" value={orch?.auto_answered_today ?? 0} tone="text-emerald-300" />
               </div>
+              {orch && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line pt-3 text-small text-slate-300">
+                  <Archive className="size-3.5 text-slate-500" />
+                  <span className="text-label text-slate-500">Auto-archive idle chats in repository folders</span>
+                  <Toggle
+                    checked={orch.archive_enabled}
+                    label={orch.archive_enabled ? "On" : "Off"}
+                    onChange={(on) => void saveArchive(on, orch.archive_idle_hours, orch.archive_keep_per_repo)}
+                  />
+                  <label className="flex items-center gap-1.5 whitespace-nowrap text-label text-slate-400">
+                    idle for
+                    <select
+                      className={`${inputClass} !w-24`}
+                      value={orch.archive_idle_hours}
+                      disabled={!orch.archive_enabled || busy === "archive"}
+                      onChange={(e) => void saveArchive(true, Number(e.target.value), orch.archive_keep_per_repo)}
+                    >
+                      {Array.from(new Set([24, 48, 72, 168, 336, orch.archive_idle_hours]))
+                        .sort((a, b) => a - b)
+                        .map((h) => (
+                          <option key={h} value={h}>
+                            {h >= 48 ? `${h / 24} days` : `${h} h`}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  <label className="flex items-center gap-1.5 whitespace-nowrap text-label text-slate-400">
+                    keeping newest
+                    <select
+                      className={`${inputClass} !w-16`}
+                      value={orch.archive_keep_per_repo}
+                      disabled={!orch.archive_enabled || busy === "archive"}
+                      onChange={(e) => void saveArchive(true, orch.archive_idle_hours, Number(e.target.value))}
+                    >
+                      {Array.from(new Set([1, 2, 3, 5, 10, orch.archive_keep_per_repo]))
+                        .sort((a, b) => a - b)
+                        .map((n) => (
+                          <option key={n} value={n}>
+                            {n}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  {orch.archived_today > 0 && <span className="ml-auto text-label text-slate-500">{orch.archived_today} archived today</span>}
+                </div>
+              )}
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-label text-slate-500">
                 <span title="Digest slots run by the scheduler">Digest {digestTimes || "not set"}</span>
                 <span title="Studio checks every tool at start and every 3 hours">

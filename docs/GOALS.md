@@ -129,6 +129,13 @@ After two orchestrator answers the safe answer stands. Only an escalation marked
 destructive, or one whose question matches an owner pattern (credentials, payments, production data),
 is left for the owner, under **Needs you** in Goals and on the Today orchestrator card.
 
+The same pass also keeps repository chats from stacking up: at most once an hour it archives
+chats that worked in a repository and have been idle past the window (72 hours by default),
+keeping the newest three per repository visible. Pinned chats, chats placed by hand and the
+worktree checkouts of running missions are never archived, and Unarchive brings one back. See
+[CHAT.md](CHAT.md#archiving-idle-chats). The Today orchestrator card carries the switch, the idle
+window and the keep count; the values live in kv `orchestrator.archive.*`.
+
 A `stop` answer always lands, even though a retry can restart the mission while the question waits:
 the answer clears the mission's hold and stops it first, and cancels it second, because a plain
 cancel only reaches `queued` and `blocked` missions. A mission stopped this way goes `paused` with

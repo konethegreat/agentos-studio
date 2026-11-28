@@ -855,7 +855,7 @@ function SkillBridge({ onChange }: { onChange: () => void }) {
                 {r.entry.folder} . {r.entry.license ?? "no license stated"} . {r.entry.author ?? "no author stated"} . {r.entry.source_path}
               </div>
             </div>
-            <Button size="sm" variant="ghost" busy={busy === r.entry.folder} onClick={() => void unbridge(r.entry.folder)} title="Remove from the bridge" icon={<Unlink className="size-3.5" />} />
+            <Button size="sm" variant="ghost" busy={busy === r.entry.folder} onClick={() => void unbridge(r.entry.folder)} title="Remove from the bridge" aria-label={`Remove ${r.entry.folder} from the bridge`} icon={<Unlink className="size-3.5" />} />
           </li>
         ))}
       </ul>

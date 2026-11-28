@@ -154,8 +154,8 @@ export function Timeline() {
           <>
             <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
-                <h1 className="text-lg font-semibold text-slate-100">
-                  {tl.mission.id}: {tl.mission.goal}
+                <h1 className="line-clamp-2 max-w-3xl text-lg font-semibold text-slate-100" title={tl.mission.goal}>
+                  {tl.mission.id}: {tl.mission.goal.split("\n")[0]}
                 </h1>
                 <div className="mt-1 flex flex-wrap gap-3 text-xs text-slate-400">
                   <span className="flex items-center gap-1">

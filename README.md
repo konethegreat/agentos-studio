@@ -540,7 +540,9 @@ running or paused, with one control to turn it on or off, and the list of anythi
 needs you (the Law 1 escalations that need credentials, payments, or a destructive action). When
 nothing needs you it says so plainly. Four tiles count what is running, queued, blocked and
 answered today, and the schedule line shows the digest times, the next Studio update check and the
-weekly ship.
+weekly ship. Under the tiles, one row sets auto-archive: repository chats idle past the window (72
+hours by default) are archived, keeping the newest few per repository (3 by default). Pinned and
+hand-filed chats and running-mission worktrees are left alone; Unarchive in Chat restores any chat.
 
 - **Goals in progress** shows each goal's missions done against missions planned, a budget bar, its autonomy level and its spend. A row opens that goal in Goals, the same focused panel a notification opens.
 - **Running agents** is the one list of missions being worked on now, plus the worker processes this machine started.
@@ -746,7 +748,7 @@ The GitHub view works through your `gh` login (Studio never sees the token). Pic
 
 ## Update Center
 
-Hermes (`hermes update --check` plus its GitHub release notes), Claude Code (the npm registry plus its `CHANGELOG.md`), the Antigravity CLI (its GitHub releases plus `agy --version`), the Qoder CLI (npm `@qoder-ai/qodercli` plus `qoder --version`), every Hermes plugin (`hermes plugins check-updates --json`, listed one by one with its installed and available version) and AgentOS Studio (GitHub releases) are checked at start, every 3 hours and when the window regains focus; a source that could not be reached is retried after 15 minutes. A new version shows a banner and, once per version, an OS notification with a short summary. Each product card shows the changes grouped by section, and offers **Update**, **Skip this version** and **Remind me later**. Offline or failed checks say "Could not check", never "Up to date".
+Hermes (`hermes update --check` plus its GitHub release notes), Claude Code (the npm registry plus its `CHANGELOG.md`), the Antigravity CLI (its GitHub releases plus `agy --version`), the Qoder CLI (npm `@qoder-ai/qodercli` plus `qoder --version`), every Hermes plugin (`hermes plugins check-updates --json`, listed one by one with its installed and available version) and AgentOS Studio (GitHub releases) are checked at start, every 3 hours and when the window regains focus; a source that could not be reached is retried after 15 minutes. A new version shows a banner and, once per version, an OS notification with a short summary. Each product card shows the changes grouped by section, and offers **Update**, **Skip this version** and **Remind me later**. Offline or failed checks say "Could not check", never "Up to date". GitHub release reads send a token from `GITHUB_TOKEN` or `GH_TOKEN` when one is set, which raises the anonymous API rate limit that otherwise turns every card into "Could not check" after a few checks in an hour; a rate limit now reads as one. When `hermes update --check` gives no verdict, the GitHub release list decides instead.
 
 An **auto-apply policy** at the top of the screen decides what updates without a click:
 

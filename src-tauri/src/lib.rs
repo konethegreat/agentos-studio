@@ -15,6 +15,7 @@ pub mod ask;
 pub mod assign;
 pub mod automation;
 pub mod autonomy;
+pub mod auto_archive;
 pub mod autostart;
 pub mod bench;
 pub mod boot;
@@ -678,6 +679,7 @@ pub fn run_gui() {
             commands::extension_list_runs,
             commands::orchestrator_status,
             commands::orchestrator_set,
+            commands::orchestrator_archive_set,
             commands::reports_list,
             commands::reports_summary,
             commands::reports_unread,

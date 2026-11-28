@@ -107,6 +107,10 @@ export interface OrchestratorStatus {
   paused_missions: number;
   auto_answered_today: number;
   needs_you: string[];
+  archive_enabled: boolean;
+  archive_idle_hours: number;
+  archive_keep_per_repo: number;
+  archived_today: number;
 }
 
 export interface FleetReport {
@@ -649,6 +653,8 @@ export const studio = {
   orchestrator: {
     status: () => invoke<OrchestratorStatus>("orchestrator_status"),
     set: (enabled: boolean) => invoke<OrchestratorStatus>("orchestrator_set", { enabled }),
+    setArchive: (enabled: boolean, idleHours: number, keepPerRepo: number) =>
+      invoke<OrchestratorStatus>("orchestrator_archive_set", { enabled, idleHours, keepPerRepo }),
   },
   reports: {
     list: (sinceId: number | null, repo: string | null, limit = 200) =>

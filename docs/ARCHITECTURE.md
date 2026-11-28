@@ -335,7 +335,8 @@ the Hermes version and a single health chip that opens Diagnostics.
 Studio opens on Today, the screen that shows what the fleet is doing and asks for the owner only
 when the law requires it. It leads with the **Orchestrator** card, from `orchestrator_status`: on or
 paused with one toggle, the running, queued, blocked and answered-today counts, the schedule (digest
-times, next Studio check from `updates.last`, the weekly ship) and the `needs_you` list. The card
+times, next Studio check from `updates.last`, the weekly ship) and the `needs_you` list, plus the
+auto-archive switch and its two numbers (idle hours, newest chats kept per repository). The card
 links into **Reports**, the unread feed of everything the fleet did. Beneath it: goals in progress,
 running agents, spend and the last digest. A goal row dispatches `agentos:open` so App opens Goals
 focused on that goal, the same panel a notification opens. The fleet pause control lives once, in
