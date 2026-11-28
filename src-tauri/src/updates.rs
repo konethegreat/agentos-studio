@@ -295,13 +295,10 @@ pub fn http_text(url: &str) -> Result<String> {
 /// what makes every product show "Could not check" after a few checks in an hour. A non-2xx
 /// status carries the API message, so a rate limit reads as one instead of a parse failure.
 pub fn github_text(url: &str) -> Result<String> {
-    let mut req = agent()
-        .get(url)
-        .header("User-Agent", &user_agent())
-        .header(
-            "Accept",
-            "application/vnd.github+json, application/json, text/plain",
-        );
+    let mut req = agent().get(url).header("User-Agent", &user_agent()).header(
+        "Accept",
+        "application/vnd.github+json, application/json, text/plain",
+    );
     let token = ["GITHUB_TOKEN", "GH_TOKEN"]
         .iter()
         .find_map(|k| std::env::var(k).ok())

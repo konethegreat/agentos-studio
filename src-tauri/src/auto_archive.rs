@@ -122,7 +122,8 @@ fn under_running_mission(cwd: &str, running: &HashSet<String>) -> bool {
 }
 
 fn placed_by_hand(chat: &PlacedChat) -> bool {
-    (chat.folder_id.is_some() && !chat.auto) || (chat.folder_id.is_none() && chat.workspace_id.is_some())
+    (chat.folder_id.is_some() && !chat.auto)
+        || (chat.folder_id.is_none() && chat.workspace_id.is_some())
 }
 
 /// The chats to archive. Pure over the snapshot, the projects and the running missions.
@@ -221,7 +222,9 @@ pub fn sweep_in(
             "chat.archived",
             "",
             &format!("Archived {} idle chats", out.archived.len()),
-            &format!("Across {repos} repositories. The newest chats of every repository stay open."),
+            &format!(
+                "Across {repos} repositories. The newest chats of every repository stay open."
+            ),
             "",
         );
     }
@@ -305,7 +308,10 @@ mod tests {
         ];
         let plan = decide(&chats, &[], &HashSet::new(), now, Settings::default());
         assert_eq!(
-            plan.archive.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            plan.archive
+                .iter()
+                .map(|c| c.id.as_str())
+                .collect::<Vec<_>>(),
             vec!["s1"]
         );
         assert_eq!(plan.archive[0].repo.replace('\\', "/"), REPO);
@@ -322,7 +328,9 @@ mod tests {
             idle_hours: 96,
             ..Settings::default()
         };
-        assert!(decide(&chats, &[], &HashSet::new(), now, s).archive.is_empty());
+        assert!(decide(&chats, &[], &HashSet::new(), now, s)
+            .archive
+            .is_empty());
     }
 
     #[test]
@@ -371,7 +379,10 @@ mod tests {
         };
         let plan = decide(&chats, &[], &running, now, s);
         assert_eq!(
-            plan.archive.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            plan.archive
+                .iter()
+                .map(|c| c.id.as_str())
+                .collect::<Vec<_>>(),
             vec!["mission"]
         );
     }
@@ -392,7 +403,9 @@ mod tests {
             enabled: false,
             ..Settings::default()
         };
-        assert!(decide(&chats, &[], &HashSet::new(), now, off).archive.is_empty());
+        assert!(decide(&chats, &[], &HashSet::new(), now, off)
+            .archive
+            .is_empty());
     }
 
     #[test]
