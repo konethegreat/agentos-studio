@@ -40,6 +40,10 @@ reports the fix instead of the raw command output: "GitHub sign-in is expired or
 `gh auth refresh -h github.com` in a terminal, then retry." A mission blocked on that reason, and a
 GitHub notice in Today, carry the same sentence until the first working `gh` call clears it.
 
+While the marker is set the scheduler starts no new mission and skips automatic review: no worker
+could push or read the pull request its mission ends with, so a run would only burn tokens. Queued
+work resumes on the first pass after a working `gh` call, and nothing is lost or failed meanwhile.
+
 - Each `Bash(...)` rule is also passed as `PowerShell(...)`: Claude Code on Windows runs shell
   commands through either tool, and a rule for only one of them is denied half the time.
 - A rule with no pattern (`Bash`, `Bash(*)`, `PowerShell(*)`, `*`) or anything that mentions
