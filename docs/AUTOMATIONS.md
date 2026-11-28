@@ -183,7 +183,10 @@ deliberately boring.
   orchestrator answers the safe answer stands. Only a `destructive` escalation whose question
   matches an owner pattern (production, credentials, an API key, a secret, payments, billing, an
   invoice) is left for the owner. Every step writes a report row, which is what the Reports view
-  reads. The same pass prunes the store: reports past 2,000 rows, then `retention::prune` drops
+  reads. Once an hour the pass also runs the archive sweep (`auto_archive`), which archives
+  repository chats idle past the configured window and keeps the newest few visible per repository,
+  leaving pinned, hand-filed, running-mission and unfiled chats alone (docs/CHAT.md). The same pass
+  prunes the store: reports past 2,000 rows, then `retention::prune` drops
   audit rows and answered escalations older than 30 days and agent, context and memory-ledger rows
   older than 90, so the store stays flat as the fleet runs.
 - **Budgets** count only metered providers: the spend is read from Hermes usage data in `state.db`

@@ -4,7 +4,7 @@
 use serde::Serialize;
 
 use crate::missions::{self, Mission};
-use crate::{agent_limits, bus, escalation, pause, reports, store, stuck};
+use crate::{agent_limits, auto_archive, bus, escalation, pause, reports, store, stuck};
 
 const ENABLED: &str = "orchestrator.enabled";
 
@@ -55,6 +55,8 @@ pub struct PassReport {
     pub answered: Vec<String>,
     pub retried: Vec<String>,
     pub blocked: Vec<String>,
+    /// Repository chats the pass sent to the archive after their idle window.
+    pub archived: Vec<String>,
     pub error: Option<String>,
 }
 
@@ -69,6 +71,10 @@ pub struct Status {
     pub auto_answered_today: i64,
     /// Open questions only the owner may answer (Law 1: production data, credentials, money).
     pub needs_you: Vec<String>,
+    pub archive_enabled: bool,
+    pub archive_idle_hours: u32,
+    pub archive_keep_per_repo: usize,
+    pub archived_today: i64,
 }
 
 /// On unless the owner turned it off.
@@ -84,6 +90,11 @@ pub fn set_enabled(on: bool) {
     if let Ok(c) = store::open() {
         let _ = store::kv_set(&c, ENABLED, if on { "1" } else { "0" });
     }
+}
+
+/// Auto-archive knobs (idle window and chats kept per repository) live in the same card.
+pub fn set_archive(enabled: bool, idle_hours: u32, keep_per_repo: usize) {
+    auto_archive::set(enabled, idle_hours, keep_per_repo);
 }
 
 /// Whether a question must still reach the owner. Pure.
@@ -292,6 +303,15 @@ pub fn pass() -> PassReport {
             }
         }
     }
+    match auto_archive::sweep(now) {
+        Ok(done) => {
+            out.archived = done.archived;
+            if !done.failed.is_empty() {
+                out.error = Some(format!("archiving {}", done.failed.join(", ")));
+            }
+        }
+        Err(e) => out.error = Some(format!("archiving idle chats: {e}")),
+    }
     if let Ok(c) = store::open() {
         let _ = reports::prune(&c, reports::KEEP);
         let _ = crate::retention::prune(&c, now);
@@ -308,6 +328,7 @@ pub fn status() -> Status {
         .and_then(|d| d.and_local_timezone(chrono::Local).single())
         .map(|d| d.timestamp())
         .unwrap_or(0);
+    let archive = auto_archive::settings().unwrap_or_default();
     Status {
         enabled: enabled(),
         paused: pause::paused(),
@@ -323,6 +344,10 @@ pub fn status() -> Status {
             .filter(|e| needs_owner(&e.kind, &e.question))
             .map(|e| format!("{}: {}", e.id, e.question))
             .collect(),
+        archive_enabled: archive.enabled,
+        archive_idle_hours: archive.idle_hours,
+        archive_keep_per_repo: archive.keep_per_repo,
+        archived_today: reports::count_kind_since("chat.archived", start).unwrap_or(0),
     }
 }
 

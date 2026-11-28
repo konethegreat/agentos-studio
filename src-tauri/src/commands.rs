@@ -2465,6 +2465,19 @@ pub async fn orchestrator_set(enabled: bool) -> CmdResult<crate::orchestrator::S
 }
 
 #[tauri::command]
+pub async fn orchestrator_archive_set(
+    enabled: bool,
+    idle_hours: u32,
+    keep_per_repo: usize,
+) -> CmdResult<crate::orchestrator::Status> {
+    blocking(move || {
+        crate::orchestrator::set_archive(enabled, idle_hours, keep_per_repo);
+        Ok(crate::orchestrator::status())
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn reports_list(
     since_id: Option<i64>,
     repo: Option<String>,
