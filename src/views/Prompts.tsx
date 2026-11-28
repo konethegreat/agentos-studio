@@ -230,6 +230,11 @@ export function Prompts() {
     await loadList();
   }
 
+  function chooseFilter(slug: string) {
+    setProject(slug);
+    if (draft.id === 0) setDraft((d) => ({ ...d, project: slug }));
+  }
+
   const projectName = (slug: string) => projects.find((p) => p.slug === slug)?.name ?? slug;
 
   return (
@@ -242,7 +247,7 @@ export function Prompts() {
               New
             </Button>
           </div>
-          <select className={inputClass} value={project} onChange={(e) => setProject(e.target.value)} aria-label="Project filter">
+          <select className={inputClass} value={project} onChange={(e) => chooseFilter(e.target.value)} aria-label="Project filter">
             <option value="">Every project</option>
             {projects.map((p) => (
               <option key={p.slug} value={p.slug}>
@@ -250,6 +255,9 @@ export function Prompts() {
               </option>
             ))}
           </select>
+          {draft.id === 0 && project && draft.project !== project && (
+            <p className="text-2xs text-amber-300">The draft is for {projectName(draft.project) || "another project"}; change it below or switch the filter.</p>
+          )}
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-2.5 size-4 text-slate-500" />
             <input className={`${inputClass} pl-8`} placeholder="Search titles and text" value={query} onChange={(e) => setQuery(e.target.value)} />

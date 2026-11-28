@@ -113,6 +113,7 @@ export function Reports() {
   const [sinceCount, setSinceCount] = useState<number | null>(null);
   const [kind, setKind] = useState("");
   const [repo, setRepo] = useState("");
+  const [limit, setLimit] = useState(50);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const firstLoad = useRef(true);
@@ -145,6 +146,11 @@ export function Reports() {
   const kinds = useMemo(() => Array.from(new Set(rows.map((r) => r.kind))).sort(), [rows]);
   const repos = useMemo(() => Array.from(new Set(rows.map((r) => r.repo).filter(Boolean))).sort(), [rows]);
   const shown = useMemo(() => rows.filter((r) => (!kind || r.kind === kind) && (!repo || r.repo === repo)), [rows, kind, repo]);
+  const page = useMemo(() => shown.slice(0, limit), [shown, limit]);
+
+  useEffect(() => {
+    setLimit(50);
+  }, [kind, repo]);
 
   const headline =
     sinceCount === null
@@ -218,7 +224,7 @@ export function Reports() {
           </select>
           <div className="flex-1" />
           <span className="text-label text-slate-600">
-            {shown.length} of {rows.length} reports
+            {shown.length === 0 ? "0" : `${Math.min(limit, shown.length)} of ${shown.length}`} reports{shown.length !== rows.length ? ` (${rows.length} loaded)` : ""}
           </span>
         </div>
 
@@ -230,26 +236,36 @@ export function Reports() {
               <Empty icon={<FileText className="size-6" />} title="No reports yet" hint="Missions, merges, answered questions, digests and updates land here as they happen." />
             </div>
           ) : (
-            shown.map((r) => (
-              <div key={r.id} className="flex items-start gap-3 border-b border-line px-4 py-3 last:border-0">
-                <span className="w-28 shrink-0 pt-0.5 text-label text-slate-500">{when(r.at)}</span>
-                <span className="w-24 shrink-0 pt-0.5">
-                  <Badge className={KIND_TONE[r.kind] ?? NEUTRAL}>{KIND_LABEL[r.kind] ?? r.kind}</Badge>
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 text-xs">
-                    <span className="min-w-0 truncate font-medium text-slate-200">{r.title}</span>
-                    {r.repo && <span className="shrink-0 rounded bg-white/5 px-1.5 font-mono text-label text-slate-400">{r.repo}</span>}
+            <>
+              {page.map((r) => (
+                <div key={r.id} className="flex items-start gap-3 border-b border-line px-4 py-3 last:border-0">
+                  <span className="w-28 shrink-0 pt-0.5 text-label text-slate-500">{when(r.at)}</span>
+                  <span className="w-24 shrink-0 pt-0.5">
+                    <Badge className={KIND_TONE[r.kind] ?? NEUTRAL}>{KIND_LABEL[r.kind] ?? r.kind}</Badge>
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 text-xs">
+                      <span className="min-w-0 truncate font-medium text-slate-200">{r.title}</span>
+                      {r.repo && <span className="shrink-0 rounded bg-white/5 px-1.5 font-mono text-label text-slate-400">{r.repo}</span>}
+                    </div>
+                    {r.body && <p className="mt-0.5 line-clamp-2 whitespace-pre-wrap text-label leading-relaxed text-slate-500">{r.body}</p>}
                   </div>
-                  {r.body && <p className="mt-0.5 line-clamp-2 whitespace-pre-wrap text-label leading-relaxed text-slate-500">{r.body}</p>}
+                  {r.reference.startsWith("http") && (
+                    <ExternalLink href={r.reference} className="mt-0.5 inline-flex shrink-0 items-center gap-1 text-label no-underline">
+                      Open <ArrowUpRight className="size-3" />
+                    </ExternalLink>
+                  )}
                 </div>
-                {r.reference.startsWith("http") && (
-                  <ExternalLink href={r.reference} className="mt-0.5 inline-flex shrink-0 items-center gap-1 text-label no-underline">
-                    Open <ArrowUpRight className="size-3" />
-                  </ExternalLink>
-                )}
-              </div>
-            ))
+              ))}
+              {shown.length > page.length && (
+                <button
+                  onClick={() => setLimit((l) => l + 50)}
+                  className="w-full border-t border-line px-4 py-2.5 text-xs text-slate-400 hover:bg-white/[0.03] hover:text-slate-200"
+                >
+                  Show 50 more older reports ({shown.length - page.length} left)
+                </button>
+              )}
+            </>
           )}
         </Card>
       </div>

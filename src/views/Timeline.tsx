@@ -37,7 +37,7 @@ export function Timeline() {
   const [tl, setTl] = useState<MissionTimeline | null>(null);
   const [cursor, setCursor] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
-  const [filter, setFilter] = useState<"all" | "exchanges">("all");
+  const [filter, setFilter] = useState<"all" | "handoffs">("all");
 
   async function loadList() {
     try {
@@ -79,7 +79,7 @@ export function Timeline() {
   const steps = useMemo(() => {
     const all = tl?.steps ?? [];
     if (filter === "all") return all;
-    return all.filter((s) => ["handoff", "ask", "answer", "council", "assign", "defer", "review", "pr", "created", "status"].includes(s.kind));
+    return all.filter((s) => ["handoff", "ask", "answer", "council"].includes(s.kind));
   }, [tl, filter]);
 
   // Replay walks the steps in time order, one a second.
@@ -181,30 +181,42 @@ export function Timeline() {
                 <select
                   value={filter}
                   onChange={(e) => {
-                    setFilter(e.target.value as "all" | "exchanges");
+                    setFilter(e.target.value as "all" | "handoffs");
                     setCursor(null);
                   }}
                   aria-label="Which steps to show"
                   className="h-8 rounded-lg bg-white/[0.03] px-2 text-xs text-slate-200 ring-1 ring-line"
                 >
                   <option value="all">Every step</option>
-                  <option value="exchanges">Exchanges and milestones</option>
+                  <option value="handoffs">Handoffs and asks</option>
                 </select>
-                <Button size="sm" aria-label="Previous step" onClick={() => setCursor((c) => Math.max(0, (c ?? steps.length) - 1))}>
-                  <ChevronLeft className="size-4" />
-                </Button>
-                <Button
-                  size="sm"
-                  onClick={() => {
-                    if (!playing && (cursor === null || cursor >= steps.length - 1)) setCursor(-1);
-                    setPlaying((p) => !p);
-                  }}
-                >
-                  {playing ? <Pause className="size-4" /> : <Play className="size-4" />} {playing ? "Pause" : "Replay"}
-                </Button>
-                <Button size="sm" aria-label="Next step" onClick={() => setCursor((c) => (c === null ? null : Math.min(steps.length - 1, c + 1)))}>
-                  <ChevronRight className="size-4" />
-                </Button>
+                <div className="flex items-center rounded-lg ring-1 ring-line">
+                  <button
+                    className="grid size-8 place-items-center rounded-l-lg text-slate-300 hover:bg-white/[0.06] disabled:opacity-40"
+                    aria-label="Previous step"
+                    disabled={cursor === null}
+                    onClick={() => setCursor((c) => Math.max(0, (c ?? steps.length) - 1))}
+                  >
+                    <ChevronLeft className="size-4" />
+                  </button>
+                  <button
+                    className="flex h-8 items-center gap-1.5 border-x border-line px-2.5 text-xs text-slate-200 hover:bg-white/[0.06]"
+                    onClick={() => {
+                      if (!playing && (cursor === null || cursor >= steps.length - 1)) setCursor(-1);
+                      setPlaying((p) => !p);
+                    }}
+                  >
+                    {playing ? <Pause className="size-4" /> : <Play className="size-4" />} {playing ? "Pause" : "Replay"}
+                  </button>
+                  <button
+                    className="grid size-8 place-items-center rounded-r-lg text-slate-300 hover:bg-white/[0.06] disabled:opacity-40"
+                    aria-label="Next step"
+                    disabled={cursor === null || cursor >= steps.length - 1}
+                    onClick={() => setCursor((c) => (c === null ? null : Math.min(steps.length - 1, c + 1)))}
+                  >
+                    <ChevronRight className="size-4" />
+                  </button>
+                </div>
                 {cursor !== null && (
                   <Button size="sm" onClick={() => setCursor(null)}>
                     Show all
@@ -212,6 +224,8 @@ export function Timeline() {
                 )}
                 <Button
                   size="sm"
+                  variant="ghost"
+                  aria-label="Export this run to the vault"
                   title="Export prompt, tool calls and results to 04_Agent_Engine/runs/ in the vault"
                   onClick={() =>
                     void api
@@ -220,7 +234,7 @@ export function Timeline() {
                       .catch((e) => toast("error", errorText(e)))
                   }
                 >
-                  <Download className="size-4" /> Export
+                  <Download className="size-4" />
                 </Button>
               </div>
             </div>

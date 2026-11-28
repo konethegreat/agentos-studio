@@ -36,6 +36,32 @@ Wiring a multi-agent setup by hand means hours of `PATH` fixes, CLI installs, OA
 - **Safety.** Per-action permission policies (allow, ask, deny) enforced in the Rust core, approval prompts for anything destructive, and an audit log.
 - **Agent Bus, fleet manager and constitution studio.** The live queue board over your vault with mission search, status filters and a waiting line that names the reason a mission has not started, rule sync for every local repository, and one-click broadcast of your agent constitution, all from v0.1.
 
+## What is new in 2.6.10
+
+Every view carries one job, and the cleanup pass removes the leftovers.
+
+- **Today is the daily loop.** One fleet pause in the status bar, one Running agents list, goal
+  rows that open the goal in Goals, and the digest and report tiles live on Reports.
+- **Reports page instead of one long feed.** Reports loads 50 rows, shows "50 of 60 reports", and
+  a Show 50 more older reports button brings the next page in. The summary tiles filter the feed
+  when clicked and clear when clicked again, and the digest schedule lives here next to the feed.
+- **Agent packs moved to Capabilities.** The installed packs card now sits under Capability packs
+  on Capabilities, where packs are installed, and the Agents screen only shows the registry, its
+  strengths and one quota summary per agent.
+- **One replay toolbar on the Timeline.** Previous, Replay and Next are a single segmented
+  control with the handoffs and asks filter beside it; Export is an icon button.
+- **The Prompts project filter sets the draft.** Choosing a project in the saved list also sets a
+  new draft's project, so Draft from the project reads the project you just picked.
+- **Fleet sync needs a selection.** Sync Constitution stays disabled until repositories are
+  ticked, and the Last sync card has a Dismiss button.
+- **Computer Use reports a failed read.** When the activity log cannot be read the view shows an
+  error card with Retry instead of "Hermes has not used the computer yet".
+- **Setup leads with its title.** Setup starts with the 1-Click Setup heading, the Windows login
+  checkbox and Re-check, and one primary button: Set up everything, or Repair what is broken when
+  everything passes.
+- **Diagnostics filters the log.** The log header has a filter box and shows "2 of 5" while a
+  filter is active.
+
 ## What is new in 2.6.9
 
 The board tells you the truth, and the shell is calmer.

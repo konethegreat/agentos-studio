@@ -2,6 +2,7 @@ import { Copy, Download, Layers, Link2, Unlink, Loader2, Play, Plug, RefreshCw, 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, errorText, type BridgeConfig, type BridgeStatus, type CatalogIndex, type CatalogRecord, type ExtensionAuditEntry, type ExtensionRunRecord, type InstalledPack, type McpRegistration, type PackProposal } from "../lib/api";
 import { ApprovalDeclined, useGuarded } from "../components/ApprovalProvider";
+import { AgentPacksCard } from "../components/AgentPacksCard";
 import { useToast } from "../components/Toasts";
 import { Badge, Button, Card, Empty, inputClass } from "../components/ui";
 
@@ -175,6 +176,7 @@ export function Capabilities() {
                 </div>
               </div>
               <Packs onChange={() => setPacksVersion((v) => v + 1)} />
+              <AgentPacksCard />
               <ExtensionRuntime refresh={packsVersion} />
               <SkillBridge onChange={() => void load()} />
               <Card className="p-4">

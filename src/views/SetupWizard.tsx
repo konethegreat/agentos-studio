@@ -85,6 +85,11 @@ function SetupEverything({ status, activeJob, onRun }: { status: StackStatus | n
             Set up everything
           </Button>
         )}
+        {empty && (
+          <Button variant="secondary" size="lg" busy={activeJob !== null} onClick={onRun}>
+            Repair what is broken
+          </Button>
+        )}
       </div>
     </Card>
   );
@@ -168,7 +173,20 @@ export function SetupWizard({
   const [vaultPath, setVaultPath] = useState(settings?.vault ?? "");
   const [refreshing, setRefreshing] = useState(false);
   const [initBusy, setInitBusy] = useState(false);
+  const [autostart, setAutostart] = useState<boolean | null>(null);
   const logEnd = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    void api.autostartGet().then(setAutostart).catch(() => setAutostart(null));
+  }, []);
+
+  async function toggleAutostart() {
+    try {
+      setAutostart(await api.autostartSet(!autostart));
+    } catch (e) {
+      toast("error", errorText(e));
+    }
+  }
 
   useEffect(() => { setVaultPath(settings?.vault ?? ""); }, [settings?.vault]);
   useEffect(() => { logEnd.current?.scrollIntoView({ block: "end" }); }, [setupLog.length]);
@@ -227,27 +245,33 @@ export function SetupWizard({
 
   return (
     <div className="h-full overflow-y-auto px-6 pb-10 pt-5">
-      <SetupEverything status={status} activeJob={activeJob} onRun={() => void repair("everything")} />
-      <div className="mb-5">
-        <ConnectCard target={target} />
-      </div>
-      <OtherApps activeJob={activeJob} />
-      <div className="mb-5 flex items-end justify-between gap-4">
+      <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-lg font-semibold text-slate-100">1-Click Setup and Integrations</h1>
           <p className="text-xs text-muted">
             Six pillars wire Claude, Hermes, Obsidian, Notion and your IDEs into one fleet. Every fix runs the real installer, sign-in or config write.
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex items-center gap-4">
+          {autostart !== null && (
+            <label
+              className="flex items-center gap-2 text-label text-slate-400"
+              title="Start AgentOS Studio minimized to the tray at Windows login so the fleet resumes after a reboot."
+            >
+              <input type="checkbox" className="accent-emerald-500" checked={autostart} onChange={() => void toggleAutostart()} />
+              Start Studio at Windows login
+            </label>
+          )}
           <Button variant="secondary" busy={refreshing} icon={<RefreshCw className="size-4" />} onClick={refresh}>
             Re-check
           </Button>
-          <Button variant="secondary" busy={activeJob !== null} icon={<Wrench className="size-4" />} onClick={() => repair("all")}>
-            Repair what is broken
-          </Button>
         </div>
       </div>
+      <SetupEverything status={status} activeJob={activeJob} onRun={() => void repair("everything")} />
+      <div className="mb-5">
+        <ConnectCard target={target} />
+      </div>
+      <OtherApps activeJob={activeJob} />
 
       <div className="mb-6 flex items-stretch gap-0 overflow-x-auto pb-1">
         {pillars.filter((p) => p.number > 0).map((p, i, arr) => (
