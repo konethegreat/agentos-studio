@@ -524,6 +524,9 @@ pub struct TickReport {
     pub offline: bool,
     /// The global metered budget is spent: metered missions neither start nor keep running.
     pub budget_stopped: bool,
+    /// The GitHub sign-in is expired or revoked: nothing new starts and reviews wait, because no
+    /// worker could push or read the pull request its mission ends with.
+    pub github_auth: bool,
     pub kept_awake: bool,
     pub error: Option<String>,
 }
@@ -558,6 +561,13 @@ pub fn tick(v: &Vault) -> TickReport {
     };
     let metered_stop =
         |m: &Mission| budget.exhausted && crate::budget::would_meter(m, &hermes_provider);
+
+    // A dead GitHub sign-in cannot push or open the pull request every mission ends with, and no
+    // reviewer can read a diff. New work waits instead of spending a worker's run: nothing starts,
+    // nothing is lost, and the hold lifts on the first working gh call.
+    report.github_auth = store::open()
+        .ok()
+        .is_some_and(|c| crate::github::auth_broken_in(&c).is_some());
 
     // 1. Finished work goes to the reviewer, never straight to done.
     for m in all.iter().filter(|m| m.status == "running") {
@@ -665,7 +675,9 @@ pub fn tick(v: &Vault) -> TickReport {
         }
         let eligible = report.enabled || crate::goals::goal_of(&m.id).is_some();
         let state = crate::review_agent::auto_state(&m.id);
-        if crate::review_agent::auto_review_due(m, state.as_deref(), now, eligible) {
+        if !report.github_auth
+            && crate::review_agent::auto_review_due(m, state.as_deref(), now, eligible)
+        {
             crate::review_agent::auto_in_background(v.root.clone(), m.id.clone());
             report.reviewing.push(m.id.clone());
         }
@@ -764,7 +776,7 @@ pub fn tick(v: &Vault) -> TickReport {
         // resumes when the network is back, or starts now on a pinned local model.
         let offline = !queued.is_empty() && !crate::offline::network_usable();
         report.offline = offline;
-        let queued: Vec<&Mission> = if report.paused || offline {
+        let queued: Vec<&Mission> = if report.paused || offline || report.github_auth {
             Vec::new()
         } else {
             queued
@@ -1658,6 +1670,42 @@ mod tests {
             kv(&no_pr_key(&mission.id)).is_none(),
             "the marker goes with the row"
         );
+        crate::store::set_test_db(None);
+    }
+
+    #[test]
+    fn a_dead_github_sign_in_holds_new_work_and_a_working_one_releases_it() {
+        let d = tempfile::tempdir().unwrap();
+        let _g = crate::store::test_env_lock();
+        crate::store::set_test_db(Some(d.path().join("studio.db")));
+        let v = Vault::new(d.path().join("vault"));
+        v.scaffold().unwrap();
+        set_enabled(true);
+        let mission =
+            missions::create("demo", "g", "a", "implementer", "qoder", "", "", 0.0).unwrap();
+        let c = crate::store::open().unwrap();
+        crate::store::kv_set(&c, crate::github::AUTH_BROKEN_KEY, "1").unwrap();
+        let report = tick(&v);
+        assert!(report.github_auth, "the pass reports the dead sign-in");
+        assert!(
+            report.dispatched.is_empty(),
+            "nothing starts without a sign-in that can push: {:?}",
+            report.dispatched
+        );
+        assert!(
+            report.error.is_none(),
+            "the hold is not a start failure: {:?}",
+            report.error
+        );
+        assert_eq!(
+            missions::get(&mission.id).unwrap().unwrap().status,
+            "queued",
+            "work waits for a sign-in that can deliver it"
+        );
+        crate::store::kv_delete(&c, crate::github::AUTH_BROKEN_KEY).unwrap();
+        set_enabled(false);
+        let report = tick(&v);
+        assert!(!report.github_auth, "the hold is gone once gh works");
         crate::store::set_test_db(None);
     }
 }
