@@ -107,3 +107,11 @@ it is opened for review.
 - Slice 3 (PR #247): daily loop focus. One fleet pause (the status bar), one running list
   (Running agents), goal rows open the goal in Goals, the digest controls move to Reports, and
   the report summary tiles are a toggle filter.
+- Slice 4 (v2.6.10): per-view cleanups. Reports pages 50 rows at a time with a Show 50 more
+  button, the agent packs move from Agents to Capabilities (Agent packs card), the Timeline
+  toolbar is one segmented replay control with a handoffs and asks filter, the Prompts project
+  filter syncs a new draft, Sync Constitution stays disabled until repositories are selected and
+  the Last sync card can be dismissed, Computer Use shows an error card with Retry instead of a
+  false empty state, Setup leads with its title and keeps one primary, Startup at Windows login
+  sits in the Setup header, Diagnostics filters log lines with a count, and each agent shows
+  quota once in the Quota grid.

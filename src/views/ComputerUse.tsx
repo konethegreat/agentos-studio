@@ -1,4 +1,4 @@
-import { Image as ImageIcon, Loader2, MousePointer2, RefreshCw, Wrench } from "lucide-react";
+import { AlertTriangle, Image as ImageIcon, Loader2, MousePointer2, RefreshCw, Wrench } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { ApprovalDeclined, useGuarded } from "../components/ApprovalProvider";
 import { useCli } from "../components/CliDrawer";
@@ -14,14 +14,16 @@ export function ComputerUse() {
   const cli = useCli();
   const [status, setStatus] = useState<ComputerUseStatus | null>(null);
   const [acts, setActs] = useState<ComputerAction[] | null>(null);
+  const [actsError, setActsError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [shot, setShot] = useState<{ path: string; url: string | null; error?: string } | null>(null);
 
   const load = useCallback(() => {
     void studio.computer.status().then(setStatus).catch((e) => toast("error", errorText(e)));
+    setActsError(null);
     void studio.computer.activity(80).then(setActs).catch((e) => {
-      setActs([]);
-      toast("error", errorText(e));
+      setActs(null);
+      setActsError(errorText(e));
     });
   }, [toast]);
   useEffect(() => {
@@ -123,7 +125,16 @@ export function ComputerUse() {
       </Card>
 
       <h2 className="mb-2 text-sm font-semibold text-slate-100">Recent actions</h2>
-      {!acts && <Loader2 className="size-4 animate-spin text-slate-500" />}
+      {!acts && !actsError && <Loader2 className="size-4 animate-spin text-slate-500" />}
+      {actsError && (
+        <Card className="flex flex-wrap items-center gap-3 border-rose-500/30 px-4 py-3">
+          <AlertTriangle className="size-4 shrink-0 text-rose-300" />
+          <p className="min-w-0 flex-1 text-small text-rose-300">Could not read the activity log: {actsError}</p>
+          <Button size="sm" onClick={load}>
+            Retry
+          </Button>
+        </Card>
+      )}
       {acts?.length === 0 && <p className="text-small text-slate-500">Hermes has not used the computer yet.</p>}
       {acts && acts.length > 0 && (
         <Card className="divide-y divide-line">

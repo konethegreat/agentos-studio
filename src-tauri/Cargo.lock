@@ -57,7 +57,7 @@ dependencies = [
 
 [[package]]
 name = "agentos-studio"
-version = "2.6.9"
+version = "2.6.10"
 dependencies = [
  "agent-client-protocol",
  "anyhow",

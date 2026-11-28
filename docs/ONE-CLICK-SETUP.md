@@ -30,6 +30,13 @@ sign-ins only a person can do, and is working. Everything a program can do, Stud
 6. **Sign-ins, last and in order:** GitHub (`gh auth login --web`), Claude (`claude auth login`)
    and the Hermes model picker. Each opens its own window; Setup shows which are still open.
 
+## The Setup screen
+
+The page starts with its title, the Start Studio at Windows login checkbox (minimized to the
+tray, so the fleet resumes after a reboot) and Re-check. One card follows: Set up everything
+when anything is missing, or Repair what is broken when every check passes. The pillar cards,
+the setup console and Other apps come after that.
+
 ## Why the app installer stays per-user (not "run as administrator")
 
 The owner asked for the installer to run in admin mode so installs can go where they need to.

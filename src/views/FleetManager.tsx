@@ -77,8 +77,15 @@ export function FleetManager({ repos, scanning, onRescan }: { repos: RepoInfo[];
           <Button variant="secondary" icon={<Plus className="size-4" />} onClick={() => setShowNew(true)}>
             New AgentOS Project
           </Button>
-          <Button variant="primary" busy={syncing} icon={<Send className="size-4" />} onClick={() => sync(selected.size ? [...selected] : repos.map((r) => r.path))}>
-            {selected.size ? `Sync Constitution to ${selected.size} Selected` : "Sync Constitution to All Repos"}
+          <Button
+            variant="primary"
+            busy={syncing}
+            disabled={selected.size === 0}
+            title={selected.size === 0 ? "Select the repositories to sync first" : undefined}
+            icon={<Send className="size-4" />}
+            onClick={() => sync([...selected])}
+          >
+            {selected.size ? `Sync Constitution to ${selected.size} Selected` : "Sync Constitution"}
           </Button>
         </div>
       </div>
@@ -193,7 +200,12 @@ export function FleetManager({ repos, scanning, onRescan }: { repos: RepoInfo[];
 
       {results && (
         <Card className="mt-4 p-4">
-          <div className="mb-2 text-sm font-semibold text-slate-100">Last sync</div>
+          <div className="mb-2 flex items-center justify-between gap-3">
+            <div className="text-sm font-semibold text-slate-100">Last sync</div>
+            <button onClick={() => setResults(null)} className="text-label text-slate-400 hover:text-slate-200">
+              Dismiss
+            </button>
+          </div>
           <ul className="space-y-1 font-mono text-small">
             {results.map((r) => (
               <li key={r.path} className={r.error ? "text-red-300" : "text-slate-400"}>

@@ -22,6 +22,7 @@ export function Diagnostics({ onFix }: { onFix: (view: string) => void }) {
   const [running, setRunning] = useState(false);
   const [logName, setLogName] = useState<"boot.log" | "crash.log">("boot.log");
   const [log, setLog] = useState<string>("");
+  const [logQuery, setLogQuery] = useState("");
   const [loadingLog, setLoadingLog] = useState(false);
 
   const loadLog = useCallback(
@@ -67,6 +68,9 @@ export function Diagnostics({ onFix }: { onFix: (view: string) => void }) {
 
   const steps: BootStep[] = report?.steps ?? [];
   const problems = steps.filter((s) => s.status === "warn" || s.status === "failed");
+  const logLines = log ? log.split("\n") : [];
+  const q = logQuery.trim().toLowerCase();
+  const shownLines = q ? logLines.filter((l) => l.toLowerCase().includes(q)) : logLines;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -168,13 +172,25 @@ export function Diagnostics({ onFix }: { onFix: (view: string) => void }) {
               </button>
             ))}
             <div className="flex-1" />
+            {q && (
+              <span className="text-label text-slate-500">
+                {shownLines.length} of {logLines.length}
+              </span>
+            )}
+            <input
+              value={logQuery}
+              onChange={(e) => setLogQuery(e.target.value)}
+              placeholder="Filter lines"
+              aria-label="Filter log lines"
+              className="h-7 w-40 rounded-md border border-line bg-canvas px-2 font-mono text-label text-slate-300 placeholder:text-slate-600"
+            />
             {loadingLog && <Loader2 className="size-3.5 animate-spin text-slate-500" />}
             <button onClick={() => void loadLog(logName)} className="rounded-md px-2 py-1 text-label text-slate-400 hover:bg-white/5 hover:text-slate-200">
               Reload
             </button>
           </div>
           <pre className="max-h-[22rem] overflow-auto whitespace-pre-wrap break-words px-4 py-3 font-mono text-label leading-relaxed text-slate-400">
-            {log || "Empty."}
+            {shownLines.length ? shownLines.join("\n") : q ? "No line matches." : "Empty."}
           </pre>
         </Card>
       </div>
