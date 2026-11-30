@@ -29,6 +29,7 @@ Owner: Kone Tshivhinda, K-ONE IT SOLUTIONS. Written 2026-11-17 from the live fle
 | S3 | Self-built fallback chain | 2.3.0 |
 | S4 | Troubleshooter agent for what rules cannot fix | 2.3.0 |
 | S5 | Daily fleet health report | 2.3.0 |
+| S6 | Dependency outages: probe, hold, replay | next release |
 
 ## S0: Honest health and the first repairs (2.0.1)
 
@@ -147,6 +148,33 @@ acceptance is the one item still open; its owner-facing status is recorded with 
 
 - [x] S5.1 One message to the phone each morning: lanes open and closed, repairs made, missions
   stalled and why, repositories that moved (`fleet_report::step`, `fleet_report::build_report`).
+
+## S6: Dependency outages (next release)
+
+The GitHub account restriction of 2026-11 showed the gap the owner named: when GitHub or the
+network went away, the fleet recorded every failure as final and never looked back. Two goals were
+stopped and eleven missions failed in one burst, and after the account came back nothing retried
+them. The sign-in hold also had a deadlock of its own: it lifts only on a successful `gh` call, and
+while it is on nothing that calls `gh` starts, so a repaired sign-in was never noticed.
+
+- [x] S6.1 The recovery supervisor (`recovery.rs`) records each dependency outage once (kv
+  `recovery.outage.<dep>`), keeps the first failure time, and writes one `recovery.outage` report
+  row that explains the hold. Dependencies: the GitHub sign-in and the network.
+- [x] S6.2 While a GitHub outage lasts, the supervisor probes the sign-in with
+  `gh auth status --json hosts` at most every 2 minutes (kv `recovery.probe.github`). A successful
+  probe clears the hold through `github::clear_auth_broken`, so the fleet lifts by itself instead
+  of waiting for the owner to press Refresh. It never opens a sign-in window: re-authentication
+  stays the owner's action, and the standing connection notice says what to run.
+- [x] S6.3 When an outage ends, failed goals and standalone failed missions that failed inside the
+  window are queued again, once per outage (kv `recovery.retried.<id>` holds `<dep>@<since>`).
+  Goals follow the whole-goal rule (`reopen::hold_reason`), so one is never half opened; a goal
+  with more failed missions than the pass budget still waits for the owner. The replay writes one
+  `recovery.replayed` row naming the outage start, the counts and the mission ids.
+- [x] S6.4 The supervisor runs in the scheduler pass after controlled reopening and respects the
+  fleet pause. Its results reach the tick report (`recovered`).
+- Covered by `recovery::tests`: outage recorded once, probe success lifts the hold, probe failure
+  keeps it and waits for its interval, replay of a goal and a standalone mission, per-outage
+  repeat guard, the mission-budget hold, the network class, and the silent pass.
 
 ## What this roadmap will not do
 

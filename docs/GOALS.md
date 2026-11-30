@@ -148,8 +148,14 @@ next tick instead of sitting in the queue where nothing can start it.
 
 ## Reopening failed work
 
-Failed missions stay failed until one of two paths reopens them.
+Failed missions stay failed until one of three paths reopens them.
 
+- **Dependency recovery.** When a dependency outage ends (the GitHub sign-in comes back, or the
+  network returns), the recovery supervisor queues the failed goals and the standalone failed
+  missions that failed inside the window again, once per outage (kv `recovery.retried.<id>`).
+  Goals follow the same whole-goal rule as the automatic round, so a goal is never half opened.
+  Each goal and mission gets one retry per outage; a repeat failure under the same outage waits
+  for one of the other two paths. See `recovery.rs` and `docs/SELF-HEALING.md` (S6).
 - **Automatic round.** When nothing is queued anywhere and the fleet is not paused, the scheduler
   reopens one failed goal per pass. Goals go oldest first, one goal per repository, and a goal is
   taken only when all its missions are settled (`failed`, `done` or `queued`) and its failed count
@@ -219,7 +225,8 @@ and against each active goal's budget.
 - No retry loops: one CI rerun, one stuck retry, one fix mission per failing check, one failed
   automatic review before the mission blocks, and a growing wait between failed merges.
 - No reopen loops: one automatic round per failed goal, one goal per scheduler pass and only while
-  nothing else is queued, and the next reopen after that waits for the owner's click.
+  nothing else is queued, and the next reopen after that waits for the owner's click. A dependency
+  outage buys one extra retry when it ends, once per outage, never more.
 
 ## Build order (one pull request each)
 

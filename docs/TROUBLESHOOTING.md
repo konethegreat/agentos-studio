@@ -122,6 +122,24 @@ needs.
   and model together.
 - Antigravity: the card installs the Hermes OAuth plugin and opens its login.
 
+## Nothing starts, or work failed in a burst after an outage
+
+When the GitHub sign-in expires or the network drops, Studio holds new starts and reviews, and the
+work that fails meanwhile is recorded, not thrown away. The recovery supervisor runs on every
+scheduler pass:
+
+- The Reports feed gets a **Dependency down** row with the time the outage started, and the standing
+  notice on Setup or GitHub says what to run (`gh auth refresh -h github.com`, then Refresh).
+- While the sign-in is down, Studio probes `gh auth status` every 2 minutes, so the hold lifts by
+  itself after the sign-in is repaired. It never opens a sign-in window on its own.
+- When the dependency is back, a **Recovered** row names how many goals and missions were queued
+  again. Each failed goal and standalone mission from inside the window gets one new attempt, once
+  per outage. A goal with more failed missions than `AGENTOS_REOPEN_BUDGET` allows still waits for
+  the Reopen button.
+
+If work is still held after the dependency is clearly back, open GitHub and press Refresh once;
+that proves the sign-in to Studio and clears the hold for the current pass.
+
 ## Notion returns 401 or 403
 
 Authorise Notion again from the pillar or **MCP and Providers**. A Notion integration only sees

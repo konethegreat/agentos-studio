@@ -90,6 +90,7 @@ pub mod provider_health;
 pub mod pty;
 pub mod quota_grid;
 pub mod receipts;
+pub mod recovery;
 pub mod reopen;
 pub mod reports;
 pub mod retention;
