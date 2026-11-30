@@ -137,8 +137,9 @@ fn mark_auth_broken() {
     let _ = crate::store::kv_set(&c, AUTH_BROKEN_KEY, &crate::store::now().to_string());
 }
 
-/// A working gh call proves the sign-in is healthy again.
-fn clear_auth_broken() {
+/// A working gh call proves the sign-in is healthy again. The recovery supervisor also calls
+/// this after its own successful probe, so the hold lifts without waiting for a gh call.
+pub(crate) fn clear_auth_broken() {
     let Ok(c) = crate::store::open() else { return };
     if crate::store::kv_get(&c, AUTH_BROKEN_KEY)
         .ok()

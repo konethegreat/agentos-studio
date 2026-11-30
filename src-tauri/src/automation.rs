@@ -515,6 +515,8 @@ pub struct TickReport {
     pub goals_done: Vec<String>,
     /// Failed goals reopened this pass, by the controlled automatic round.
     pub reopened: Vec<String>,
+    /// Work the recovery supervisor queued again after a dependency outage ended.
+    pub recovered: Vec<String>,
     /// Fix missions created for failing done checks.
     pub fix_missions: Vec<String>,
     /// The fleet pause switch is on: nothing new starts or merges this pass.
@@ -706,6 +708,18 @@ pub fn tick(v: &Vault) -> TickReport {
         let ro = crate::reopen::step(v);
         report.reopened = ro.reopened;
         if let Some(e) = ro.error {
+            report.error.get_or_insert(e);
+        }
+        // 1f. Recovery supervisor: a dependency outage is recorded while it lasts, probed, and
+        // the work that failed inside the window is retried once when it comes back.
+        let rec = crate::recovery::step(v);
+        report.recovered = rec
+            .goals
+            .iter()
+            .chain(rec.missions.iter())
+            .cloned()
+            .collect();
+        if let Some(e) = rec.error {
             report.error.get_or_insert(e);
         }
     }

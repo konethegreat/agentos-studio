@@ -19,6 +19,8 @@ const KIND_LABEL: Record<string, string> = {
   "fleet_report.sent": "Fleet report",
   "update.applied": "Update",
   "update.started": "Update started",
+  "recovery.outage": "Dependency down",
+  "recovery.replayed": "Recovered",
 };
 
 const KIND_TONE: Record<string, string> = {
@@ -28,6 +30,8 @@ const KIND_TONE: Record<string, string> = {
   "mission.unstuck": "bg-amber-500/10 text-amber-300 ring-amber-500/30",
   "escalation.auto_answered": "bg-sky-500/10 text-sky-300 ring-sky-500/30",
   "update.applied": "bg-sky-500/10 text-sky-300 ring-sky-500/30",
+  "recovery.outage": "bg-amber-500/10 text-amber-300 ring-amber-500/30",
+  "recovery.replayed": "bg-emerald-500/10 text-emerald-300 ring-emerald-500/30",
 };
 
 const NEUTRAL = "bg-white/5 text-slate-300 ring-white/10";
