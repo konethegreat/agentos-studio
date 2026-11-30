@@ -36,6 +36,23 @@ Wiring a multi-agent setup by hand means hours of `PATH` fixes, CLI installs, OA
 - **Safety.** Per-action permission policies (allow, ask, deny) enforced in the Rust core, approval prompts for anything destructive, and an audit log.
 - **Agent Bus, fleet manager and constitution studio.** The live queue board over your vault with mission search, status filters and a waiting line that names the reason a mission has not started, rule sync for every local repository, and one-click broadcast of your agent constitution, all from v0.1.
 
+## What is new in 2.8.0
+
+Studio now recovers from dependency outages by itself, and the GitHub sign-in hold no longer deadlocks.
+
+- **A dependency outage is recorded, probed and replayed.** When the GitHub sign-in breaks or the
+  network drops, the recovery supervisor runs on every scheduler pass. It records the outage once
+  with its first failure time and puts a **Dependency down** row in Reports with what to run.
+- **The sign-in hold lifts by itself.** While the sign-in is down Studio probes `gh auth status`
+  every 2 minutes, so a repaired sign-in is noticed without pressing Refresh. It never opens a
+  sign-in window on its own; re-authentication stays your action.
+- **Work that failed during the outage gets one new attempt.** When the dependency is back, failed
+  goals are reopened whole under the same budget rule as the Reopen button, and standalone failed
+  missions are queued again with their retry and rejection state cleared. One retry per outage,
+  never more, and a **Recovered** row in Reports names what was queued again.
+- **Pause still wins.** The supervisor does nothing while the fleet is paused, and it never runs a
+  worker outside a mission.
+
 ## What is new in 2.7.0
 
 A dead GitHub sign-in stops the fleet instead of failing every run, and quiet repository chats tidy themselves.
