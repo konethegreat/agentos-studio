@@ -183,10 +183,13 @@ pub fn list_in(c: &Connection, now: i64) -> Result<Vec<Notice>> {
         for h in r.problems() {
             let (at, id) = match &h.last_failure {
                 Some(failure) => {
-                    let hash = Sha256::digest(serde_json::to_vec(failure)?);
+                    let hash: String = Sha256::digest(serde_json::to_vec(failure)?)
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect();
                     (
                         failure.at,
-                        format!("connection.{}.{}.{}.{hash:x}", h.id, h.state, failure.at),
+                        format!("connection.{}.{}.{}.{hash}", h.id, h.state, failure.at),
                     )
                 }
                 None => (

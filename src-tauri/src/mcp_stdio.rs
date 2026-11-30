@@ -765,7 +765,10 @@ mod tests {
         crate::store::kv_set(
             &c,
             &format!("hub.token.{agent}"),
-            &format!("{:x}", Sha256::digest(token.as_bytes())),
+            &Sha256::digest(token.as_bytes())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>(),
         )
         .unwrap();
         std::env::set_var(crate::hub_identity::ENV, token);
