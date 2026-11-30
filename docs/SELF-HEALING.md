@@ -29,7 +29,7 @@ Owner: Kone Tshivhinda, K-ONE IT SOLUTIONS. Written 2026-11-17 from the live fle
 | S3 | Self-built fallback chain | 2.3.0 |
 | S4 | Troubleshooter agent for what rules cannot fix | 2.3.0 |
 | S5 | Daily fleet health report | 2.3.0 |
-| S6 | Dependency outages: probe, hold, replay | next release |
+| S6 | Dependency outages: probe, hold, replay | 2.8.0 |
 
 ## S0: Honest health and the first repairs (2.0.1)
 
@@ -149,7 +149,7 @@ acceptance is the one item still open; its owner-facing status is recorded with 
 - [x] S5.1 One message to the phone each morning: lanes open and closed, repairs made, missions
   stalled and why, repositories that moved (`fleet_report::step`, `fleet_report::build_report`).
 
-## S6: Dependency outages (next release)
+## S6: Dependency outages (2.8.0)
 
 The GitHub account restriction of 2026-11 showed the gap the owner named: when GitHub or the
 network went away, the fleet recorded every failure as final and never looked back. Two goals were
