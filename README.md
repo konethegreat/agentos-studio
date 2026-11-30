@@ -44,8 +44,8 @@ Studio now recovers from dependency outages by itself, and the GitHub sign-in ho
   network drops, the recovery supervisor runs on every scheduler pass. It records the outage once
   with its first failure time and puts a **Dependency down** row in Reports with what to run.
 - **The sign-in hold lifts by itself.** While the sign-in is down Studio probes `gh auth status`
-  every 2 minutes, so a repaired sign-in is noticed without pressing Refresh. It never opens a sign
-  in window on its own; re-authentication stays your action.
+  every 2 minutes, so a repaired sign-in is noticed without pressing Refresh. It never opens a
+  sign-in window on its own; re-authentication stays your action.
 - **Work that failed during the outage gets one new attempt.** When the dependency is back, failed
   goals are reopened whole under the same budget rule as the Reopen button, and standalone failed
   missions are queued again with their retry and rejection state cleared. One retry per outage,
