@@ -40,6 +40,14 @@ fn dep_label(dep: &str) -> &str {
     }
 }
 
+/// The label at the start of a sentence or a report title.
+fn dep_title(dep: &str) -> &str {
+    match dep {
+        DEP_NETWORK => "Network",
+        other => dep_label(other),
+    }
+}
+
 fn when(at: i64) -> String {
     chrono::DateTime::from_timestamp(at, 0)
         .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string())
@@ -105,7 +113,7 @@ pub fn note_outage(c: &Connection, dep: &str, at: i64) -> bool {
         c,
         "recovery.outage",
         "",
-        &format!("{} is unavailable", dep_label(dep)),
+        &format!("{} is unavailable", dep_title(dep)),
         &detail,
         dep,
     );
@@ -298,11 +306,11 @@ fn replay(v: &Vault, c: &Connection, dep: &str, since: i64, r: &mut Report) {
         )
     };
     let title = if r.goals.is_empty() && r.missions.is_empty() {
-        format!("{} is back: nothing needed a retry", dep_label(dep))
+        format!("{} is back: nothing needed a retry", dep_title(dep))
     } else {
         format!(
             "{} is back: {} mission(s) queued again",
-            dep_label(dep),
+            dep_title(dep),
             r.missions.len()
         )
     };
