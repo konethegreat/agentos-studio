@@ -44,7 +44,7 @@ tauri-plugin-notification = "2"
 agent-client-protocol = { version = "=5.6.1", features = ["process"] }
 
 [target.'cfg(windows)'.dependencies]
-winreg = "0.55"
+winreg = "0.56"
 
 [dev-dependencies]
 tempfile = "3"
