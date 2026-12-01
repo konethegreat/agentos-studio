@@ -107,7 +107,8 @@ fn program_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Program> {
     })
 }
 
-const PROGRAM_COLS: &str = "id, name, brief, repos, checks, goal_id, status, autonomy, created_at, updated_at";
+const PROGRAM_COLS: &str =
+    "id, name, brief, repos, checks, goal_id, status, autonomy, created_at, updated_at";
 
 fn memory_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MemoryEntry> {
     Ok(MemoryEntry {
@@ -203,11 +204,14 @@ pub fn set_status(id: &str, status: &str) -> Result<Program> {
     )?;
     if let Some(goal_id) = p.goal_id.as_deref() {
         if status == "paused" {
-            let _ = goals::set_status(goal_id, &["planning", "awaiting", "running"], "paused",
-                "Paused with its program.");
+            let _ = goals::set_status(
+                goal_id,
+                &["planning", "awaiting", "running"],
+                "paused",
+                "Paused with its program.",
+            );
         } else if status == "running" {
-            let _ = goals::set_status(goal_id, &["paused"], "running",
-                "Resumed with its program.");
+            let _ = goals::set_status(goal_id, &["paused"], "running", "Resumed with its program.");
         }
     }
     get(id)?.ok_or_else(|| anyhow::anyhow!("no program '{id}'"))
@@ -287,7 +291,11 @@ fn mirror(p: &Program, g: &Goal, tasks: &[PlannedTask]) -> Result<Vec<Mission>> 
         let deps: Vec<String> = t
             .parents
             .iter()
-            .filter_map(|k| made.iter().find(|(key, _)| key == k).map(|(_, m)| m.id.clone()))
+            .filter_map(|k| {
+                made.iter()
+                    .find(|(key, _)| key == k)
+                    .map(|(_, m)| m.id.clone())
+            })
             .collect();
         if !deps.is_empty() {
             planner::set_dependencies(&m.id, &deps)?;
@@ -302,7 +310,10 @@ fn mirror(p: &Program, g: &Goal, tasks: &[PlannedTask]) -> Result<Vec<Mission>> 
 pub fn plan(v: &crate::vault::Vault, id: &str) -> Result<Program> {
     let p = get(id)?.ok_or_else(|| anyhow::anyhow!("no program '{id}'"))?;
     if p.status != "planning" {
-        bail!("{id} is {}; only a program in planning is planned", p.status);
+        bail!(
+            "{id} is {}; only a program in planning is planned",
+            p.status
+        );
     }
     if !crate::missions::for_program(id)?.is_empty() {
         bail!("{id} already has threads");
@@ -313,7 +324,10 @@ pub fn plan(v: &crate::vault::Vault, id: &str) -> Result<Program> {
         .ok_or_else(|| anyhow::anyhow!("{id} has no goal to execute it"))?;
     let g = goals::get(&goal_id)?.ok_or_else(|| anyhow::anyhow!("no goal '{goal_id}'"))?;
     if g.status != "planning" {
-        bail!("the goal of {id} is {}; reopen or recreate the program", g.status);
+        bail!(
+            "the goal of {id} is {}; reopen or recreate the program",
+            g.status
+        );
     }
     let folders: Vec<(String, Option<std::path::PathBuf>)> = g
         .repos
@@ -326,14 +340,23 @@ pub fn plan(v: &crate::vault::Vault, id: &str) -> Result<Program> {
         Ok(threads) => {
             let n = threads.len();
             if goals::plan_needs_approval(&g.autonomy) {
-                ("awaiting", format!("Planned {n} threads. Watch: approve the plan to start."))
+                (
+                    "awaiting",
+                    format!("Planned {n} threads. Watch: approve the plan to start."),
+                )
             } else {
                 ("running", format!("Planned {n} threads."))
             }
         }
         Err(e) => {
-            let _ = remember(id, "gotcha", "Planning failed",
-                &format!("{e:#}. Plan again to retry."), "agentos-studio", "");
+            let _ = remember(
+                id,
+                "gotcha",
+                "Planning failed",
+                &format!("{e:#}. Plan again to retry."),
+                "agentos-studio",
+                "",
+            );
             let _ = write_note(v, id);
             return Err(e);
         }
@@ -512,7 +535,12 @@ pub fn render_memory_block(p: &Program, entries: &[MemoryEntry], thread_id: &str
         push("\nPinned:".into(), &mut used);
         for e in pinned {
             push(
-                format!("- [{}] {}: {}", e.kind, e.title, clip(&e.body, ENTRY_BODY_MAX)),
+                format!(
+                    "- [{}] {}: {}",
+                    e.kind,
+                    e.title,
+                    clip(&e.body, ENTRY_BODY_MAX)
+                ),
                 &mut used,
             );
         }
@@ -598,7 +626,10 @@ pub fn record_thread_result(mission_id: &str, outcome: &str) -> Result<()> {
         &program_id,
         "result",
         &format!("{mission_id} {outcome}: {first_line}"),
-        &format!("Repository: {}\nPull request: {pr}\nThread goal: {}", m.repo, m.goal),
+        &format!(
+            "Repository: {}\nPull request: {pr}\nThread goal: {}",
+            m.repo, m.goal
+        ),
         "agentos-studio",
         mission_id,
     )?;
@@ -670,7 +701,10 @@ pub fn render_note(
         if line.chars().count() > 140 {
             line = line.chars().take(140).collect::<String>() + " ...";
         }
-        s.push_str(&format!("- {} ({}, {}): {}{pr}\n", m.id, m.status, m.agent, line));
+        s.push_str(&format!(
+            "- {} ({}, {}): {}{pr}\n",
+            m.id, m.status, m.agent, line
+        ));
     }
     s.push_str("\n## Memory\n\n");
     if memory.is_empty() {
@@ -707,7 +741,12 @@ pub fn render_note(
     }
     let relevant: Vec<&crate::agent_log::Event> = events
         .iter()
-        .filter(|e| e.mission_id.as_deref().map(|m| threads.iter().any(|t| t.id == m)).unwrap_or(false))
+        .filter(|e| {
+            e.mission_id
+                .as_deref()
+                .map(|m| threads.iter().any(|t| t.id == m))
+                .unwrap_or(false)
+        })
         .collect();
     s.push_str("## Exchanges\n\n");
     if relevant.is_empty() {
@@ -718,7 +757,11 @@ pub fn render_note(
             "- {} {} -> {}: {}\n",
             e.mission_id.as_deref().unwrap_or(""),
             e.kind,
-            if e.to_agent.is_empty() { "program" } else { &e.to_agent },
+            if e.to_agent.is_empty() {
+                "program"
+            } else {
+                &e.to_agent
+            },
             clip(&e.summary, 200)
         ));
     }
@@ -750,7 +793,10 @@ pub fn write_note(v: &crate::vault::Vault, id: &str) -> Result<()> {
         .and_then(|g| goals::get(g).ok().flatten())
         .map(|g| g.status);
     let events = events_of(&threads);
-    v.write_note(&note_rel(id), &render_note(&p, goal_status.as_deref(), &threads, &mem, &events))?;
+    v.write_note(
+        &note_rel(id),
+        &render_note(&p, goal_status.as_deref(), &threads, &mem, &events),
+    )?;
     Ok(())
 }
 
@@ -770,7 +816,10 @@ pub fn export(v: &crate::vault::Vault, id: &str) -> Result<String> {
     for m in &threads {
         body.push_str(&format!(
             "### {} ({})\n\n{}\n\nAcceptance criteria:\n{}\n\n",
-            m.id, m.status, m.goal.trim(), m.acceptance.trim()
+            m.id,
+            m.status,
+            m.goal.trim(),
+            m.acceptance.trim()
         ));
     }
     body.push_str("\n## Memory index\n\n");
@@ -860,10 +909,24 @@ mod tests {
     fn memory_round_trips_pins_and_corrects() {
         with_db(|| {
             let p = program();
-            let a = remember(&p.id, "finding", "probe needs auth", "the route 401s without a token",
-                "qoder", "M-001").unwrap();
-            let b = remember(&p.id, "decision", "one endpoint", "POST /probe only",
-                "hermes", "").unwrap();
+            let a = remember(
+                &p.id,
+                "finding",
+                "probe needs auth",
+                "the route 401s without a token",
+                "qoder",
+                "M-001",
+            )
+            .unwrap();
+            let b = remember(
+                &p.id,
+                "decision",
+                "one endpoint",
+                "POST /probe only",
+                "hermes",
+                "",
+            )
+            .unwrap();
             assert!(remember(&p.id, "gossip", "x", "y", "z", "").is_err());
             assert!(remember(&p.id, "note", "  ", "y", "z", "").is_err());
             set_pinned(a, true).unwrap();
@@ -883,13 +946,35 @@ mod tests {
     fn the_prompt_digest_leads_with_pinned_and_skips_the_threads_own_entries() {
         with_db(|| {
             let p = program();
-            remember(&p.id, "decision", "pinned rule", "always run clippy", "you", "").unwrap();
+            remember(
+                &p.id,
+                "decision",
+                "pinned rule",
+                "always run clippy",
+                "you",
+                "",
+            )
+            .unwrap();
             let mem = memory(&p.id).unwrap();
             set_pinned(mem[0].id, true).unwrap();
-            remember(&p.id, "result", "M-001 merged", "pull request 1", "agentos-studio", "M-001")
-                .unwrap();
-            remember(&p.id, "result", "M-002 merged", "pull request 2", "agentos-studio", "M-002")
-                .unwrap();
+            remember(
+                &p.id,
+                "result",
+                "M-001 merged",
+                "pull request 1",
+                "agentos-studio",
+                "M-001",
+            )
+            .unwrap();
+            remember(
+                &p.id,
+                "result",
+                "M-002 merged",
+                "pull request 2",
+                "agentos-studio",
+                "M-002",
+            )
+            .unwrap();
             let entries = memory(&p.id).unwrap();
             let block = render_memory_block(&p, &entries, "M-002");
             assert!(block.contains("pinned rule"));
@@ -931,7 +1016,10 @@ mod tests {
             );
             let threads = crate::missions::for_program(&p.id).unwrap();
             assert_eq!(threads.len(), 1);
-            assert_eq!(program_of(&threads[0].id).unwrap().as_deref(), Some(p.id.as_str()));
+            assert_eq!(
+                program_of(&threads[0].id).unwrap().as_deref(),
+                Some(p.id.as_str())
+            );
         });
     }
 
@@ -967,7 +1055,11 @@ mod tests {
             assert!(note.contains("type: program"));
             assert!(note.contains("# P-001: Ship the probe"));
             assert!(note.contains("Thread one"));
-            assert!(note.contains("### Findings") || note.contains("### Decisions") || note.contains("## Memory"));
+            assert!(
+                note.contains("### Findings")
+                    || note.contains("### Decisions")
+                    || note.contains("## Memory")
+            );
             assert!(note.contains("route ready for docs"));
             assert!(note.contains("Status: **running**"));
         });
@@ -980,7 +1072,11 @@ mod tests {
             name: "x".into(),
             brief: "a job".into(),
             repos: vec!["r".into()],
-            checks: vec![Check { kind: "file".into(), target: "README.md".into(), repo: None }],
+            checks: vec![Check {
+                kind: "file".into(),
+                target: "README.md".into(),
+                repo: None,
+            }],
             goal_id: Some("G-001".into()),
             status: "planning".into(),
             autonomy: "ask".into(),
