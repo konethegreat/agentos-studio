@@ -36,6 +36,17 @@ Wiring a multi-agent setup by hand means hours of `PATH` fixes, CLI installs, OA
 - **Safety.** Per-action permission policies (allow, ask, deny) enforced in the Rust core, approval prompts for anything destructive, and an audit log.
 - **Agent Bus, fleet manager and constitution studio.** The live queue board over your vault with mission search, status filters and a waiting line that names the reason a mission has not started, rule sync for every local repository, and one-click broadcast of your agent constitution, all from v0.1.
 
+## What is new in 2.9.0
+
+Programs: one large job becomes 2 to 6 independent threads that run in parallel on your machine and share one memory ledger.
+
+- **A Program is a goal that plans for parallelism.** The threads are ordinary missions, so each keeps its own worktree, branch, review gate, merge gate and the recovery supervisor. The plan rules make independence the default and only order threads when one change would invalidate another.
+- **One shared memory.** The brief is the first entry. Any agent posts decisions, findings, gotchas and results with the `program_remember` hub tool; every worker prompt starts with a digest of the pinned entries plus what the other threads learned or shipped. Pin, correct or remove an entry and the next prompt carries it.
+- **Results and artifacts that outlive the threads.** A merged thread records a result entry and a `program.thread_result` row in Reports. The vault keeps a readable note at `01_Projects/Programs/<id>.md`, the Export button writes a portable bundle, and Obsidian and the Notion missions board see the work without Studio.
+- **Work > Programs.** Create with repositories, done checks and autonomy, approve the plan at Watch, pause and resume the goal, and follow threads, pull requests and the ledger on one screen. The hub is now 23 tools. See [docs/PROGRAMS.md](docs/PROGRAMS.md).
+
+Upgrading from 2.7 or 2.8 migrates the Studio store to schema 16 on first start; the migration only adds the `programs` and `program_memory` tables and a nullable `missions.program_id`.
+
 ## What is new in 2.8.0
 
 Studio now recovers from dependency outages by itself, and the GitHub sign-in hold no longer deadlocks.
