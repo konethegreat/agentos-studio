@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::{ensure, Context, Result};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
-pub(crate) const SCHEMA_VERSION: i64 = 15;
+pub(crate) const SCHEMA_VERSION: i64 = 16;
 
 const MIGRATION_1: &str = "
 CREATE TABLE IF NOT EXISTS workspaces (
@@ -331,6 +331,39 @@ CREATE TABLE IF NOT EXISTS artifacts (
 CREATE INDEX IF NOT EXISTS idx_artifacts_updated ON artifacts(updated_at DESC);
 ";
 
+/// Programs: one large job split into parallel threads (missions) with one shared memory every
+/// thread and the owner can read, pin, correct and export.
+const MIGRATION_16: &str = "
+ALTER TABLE missions ADD COLUMN program_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_missions_program ON missions(program_id, updated_at);
+CREATE TABLE IF NOT EXISTS programs (
+    id          TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    brief       TEXT NOT NULL,
+    repos       TEXT NOT NULL DEFAULT '[]',
+    checks      TEXT NOT NULL DEFAULT '[]',
+    goal_id     TEXT,
+    status      TEXT NOT NULL DEFAULT 'planning',
+    autonomy    TEXT NOT NULL DEFAULT 'ask',
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_programs_updated ON programs(updated_at DESC);
+CREATE TABLE IF NOT EXISTS program_memory (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    program_id  TEXT NOT NULL,
+    thread_id   TEXT NOT NULL DEFAULT '',
+    kind        TEXT NOT NULL,
+    title       TEXT NOT NULL,
+    body        TEXT NOT NULL DEFAULT '',
+    author      TEXT NOT NULL DEFAULT '',
+    pinned      INTEGER NOT NULL DEFAULT 0,
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_program_memory_at ON program_memory(program_id, pinned DESC, created_at DESC);
+";
+
 pub fn studio_dir() -> PathBuf {
     dirs::config_dir()
         .unwrap_or_else(crate::settings::home)
@@ -454,6 +487,9 @@ fn migrate(c: &Connection) -> Result<()> {
     }
     if v < 15 {
         c.execute_batch(MIGRATION_15)?;
+    }
+    if v < 16 {
+        c.execute_batch(MIGRATION_16)?;
     }
     if v < SCHEMA_VERSION {
         c.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))?;

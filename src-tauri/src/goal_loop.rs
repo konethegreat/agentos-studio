@@ -442,6 +442,7 @@ fn try_merge(v: &Vault, m: &Mission, p: &mut Pass) -> Result<()> {
     match crate::github::pr_status(&repo, number)?.as_str() {
         "MERGED" => {
             kv_set(&merge_key(&m.id), &format!("merged:{}", store::now()));
+            let _ = crate::programs::record_thread_result(&m.id, "merged");
             return Ok(());
         }
         "CLOSED" => {
@@ -482,6 +483,7 @@ fn try_merge(v: &Vault, m: &Mission, p: &mut Pass) -> Result<()> {
         ),
         ..Default::default()
     });
+    let _ = crate::programs::record_thread_result(&m.id, "merged");
     p.merged.push(m.id.clone());
     Ok(())
 }

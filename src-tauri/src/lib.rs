@@ -83,6 +83,7 @@ pub mod playbook;
 pub mod policy;
 pub mod pr_recovery;
 pub mod procs;
+pub mod programs;
 pub mod projects;
 pub mod prompts;
 pub mod provenance;
@@ -578,6 +579,17 @@ pub fn run_gui() {
             commands::goal_approve_plan,
             commands::goal_reopen,
             commands::goal_resume,
+            commands::program_create,
+            commands::programs_list,
+            commands::program_detail,
+            commands::program_plan,
+            commands::program_approve_plan,
+            commands::program_set_status,
+            commands::program_remember,
+            commands::program_memory_edit,
+            commands::program_memory_pin,
+            commands::program_memory_forget,
+            commands::program_export,
             commands::escalations_list,
             commands::escalation_answer,
             commands::escalation_settings,

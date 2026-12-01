@@ -27,7 +27,7 @@ Wiring a multi-agent setup by hand means hours of `PATH` fixes, CLI installs, OA
 - **Hermes Chat Studio.** A Claude-Desktop-style chat over Hermes (or Claude Code), bound to any of your repositories. Replies stream in with rendered Markdown, highlighted code blocks with Copy and Apply-to-file, and expandable cards for every MCP and tool call. An Execution record panel beside the conversation lists every tool call, every structured file or web read as a source, and every delegation, each opening the input and result that was actually recorded. Your whole Hermes history is in the sidebar, read straight from `state.db`, with rename, delete and export to Obsidian.
 - **Hot-swap provider switchboard.** Run on your Claude Pro or Max subscription today, then move to OpenRouter, Gemini, the Anthropic or OpenAI APIs, DeepSeek, Nous Portal or a local Ollama model from a dropdown. Keys go into Hermes's own `.env`, and every switch can be checked with a live test turn.
 - **Universal MCP router.** One table of every MCP server across Hermes, Claude Code, Qoder and Antigravity: which agent has it, whether it answers, how fast, and every tool it exposes. Add servers from a one-click catalog, sync them to all four agents, toggle them per conversation, or run OAuth sign-in.
-- **Native Rust MCP bus.** The same binary run with `--mcp-stdio` is `agentos-hub`: 19 tools for a shared task queue, typed memory, ranked recall, agent identity, the agent registry, handoffs and asks between agents, plus six read tools over the Studio store, no Python, a full initialize plus tools/list round trip in about 35 ms.
+- **Native Rust MCP bus.** The same binary run with `--mcp-stdio` is `agentos-hub`: 23 tools for a shared task queue, typed memory, ranked recall, agent identity, the agent registry, handoffs and asks between agents, and Programs (parallel threads with one shared memory ledger), plus six read tools over the Studio store, no Python, a full initialize plus tools/list round trip in about 35 ms.
 - **Real terminals.** A docked panel with true PTY terminals (ConPTY on Windows) for interactive Hermes, the Hermes TUI, Claude Code or your shell, plus a one-shot command runner. Any chat can be continued in a terminal with one click.
 - **Workspaces and folders.** Organise chats into workspaces, folders and sub-folders with drag and drop, pins, tags, archive and file attachments. Map a folder to a repository and every chat run there lands in it automatically; link it to a Hermes project.
 - **GitHub.** Pull requests (diff, checks, review, merge, create), issues, Actions runs (failed logs, re-run), branches and commits, all through your `gh` login, with "Ask Hermes" hand-offs into chat.
@@ -52,6 +52,35 @@ Studio now recovers from dependency outages by itself, and the GitHub sign-in ho
   never more, and a **Recovered** row in Reports names what was queued again.
 - **Pause still wins.** The supervisor does nothing while the fleet is paused, and it never runs a
   worker outside a mission.
+
+## Programs: one large job, many threads
+
+Claude Projects splits a big job into cloud threads that only find each other at merge time. A
+Program does the same split on your machine, where the work actually lives.
+
+- **The planner splits for parallelism, not for count.** The brief becomes 2 to 6 threads that name
+  their files and do not overlap; the plan rules make independence the default and only use an
+  ordering when one piece truly blocks another. Every thread is an ordinary mission underneath, so
+  it inherits its own worktree and branch, the review gate, the merge gate and the recovery
+  supervisor unchanged.
+- **One memory ledger, written and read by everyone.** The brief is the first entry. Any agent adds
+  decisions, findings, gotchas and results with the `program_remember` hub tool; each entry is
+  stored with its author and thread, and every worker prompt starts with a digest of the pinned
+  entries plus what the other threads already learned or shipped. Pin what must never be missed,
+  correct an entry in place, or remove it: the next prompt carries the correction.
+- **Memory survives the threads.** When a thread's pull request merges, the gate writes a result
+  entry and a `program.thread_result` report row. The program keeps a plain Markdown note at
+  `01_Projects/Programs/<id>.md` in the vault with the brief, the threads and their pull requests,
+  the memory by kind and the exchange timeline, so Obsidian shows it without Studio, and the Notion
+  missions board lists every thread with its program named in the goal. The Export button writes a
+  portable bundle to `01_Projects/Programs/Exports/`.
+- **Anything that speaks the bus can join.** `list_programs`, `get_program`, `program_remember` and
+  `program_export` are hub tools, so a thread, a cron job or Hermes can read the board and post to
+  the ledger without opening the window. Reads are open to every caller; writes only happen as the
+  verified agent.
+- **Work > Programs.** Create a program with its repositories, done checks and autonomy; approve the
+  plan at Watch, then follow threads, pull requests and the ledger on one screen. Pause and Resume
+  move the goal behind it, and the threads pause with it. See [docs/PROGRAMS.md](docs/PROGRAMS.md).
 
 ## What is new in 2.7.0
 
@@ -559,7 +588,7 @@ On first launch open **System, then Setup** and press **Auto-Setup and Repair Ev
 | 2 | Hermes Agent Engine | `hermes --version`, default model in `config.yaml` | Official Hermes installer, `hermes model` |
 | 3 | Obsidian Shared Brain | `00_Inbox` to `04_Agent_Engine` tree | Scaffolds the vault and seed files at any folder you pick |
 | 4 | Notion Cloud Sync | Notion MCP server configured and authorized in Hermes | `hermes mcp install notion`, `hermes mcp login notion` |
-| 5 | AgentOS Rust MCP Bus | Self-test over stdio (`initialize` + `tools/list` returns 19 tools), Hermes registration | `hermes mcp add agentos-hub --command <studio> --args --mcp-stdio --vault <vault>` |
+| 5 | AgentOS Rust MCP Bus | Self-test over stdio (`initialize` + `tools/list` returns 23 tools), Hermes registration | `hermes mcp add agentos-hub --command <studio> --args --mcp-stdio --vault <vault>` |
 | 6 | IDE Fleet Connectors | `agentos-hub` in `~/.claude.json`, `~/.qoder/settings.json`, `~/.gemini/config/mcp_config.json` | `claude mcp add` and JSON merges (existing files are backed up once) |
 
 Foundations (Git, GitHub CLI, Node, user `PATH` entries for `~/.local/bin`, npm and Cargo) are checked and repaired the same way. Studio also resolves tools through the persisted user `PATH`, so a freshly installed CLI works without restarting the app.

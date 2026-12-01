@@ -477,6 +477,36 @@ pub fn call_tool(vault: &Vault, name: &str, args: &Value) -> anyhow::Result<Valu
             }
             Ok(serde_json::to_value(cards)?)
         }
+        "list_programs" => {
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(50) as usize;
+            let mut out = Vec::new();
+            for p in crate::programs::list(limit)? {
+                out.push(crate::programs::view(&p.id)?);
+            }
+            Ok(serde_json::to_value(out)?)
+        }
+        "get_program" => Ok(serde_json::to_value(crate::programs::view(str_arg(
+            args,
+            "program_id",
+        )?)?)?),
+        "program_remember" => {
+            let me_agent = me
+                .agent
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("program_remember needs a verified caller"))?;
+            let id = crate::programs::remember(
+                str_arg(args, "program_id")?,
+                args.get("kind").and_then(Value::as_str).unwrap_or("note"),
+                str_arg(args, "title")?,
+                args.get("body").and_then(Value::as_str).unwrap_or(""),
+                &me_agent,
+                args.get("thread_id").and_then(Value::as_str).unwrap_or(""),
+            )?;
+            Ok(json!({"id": id}))
+        }
+        "program_export" => Ok(json!({
+            "path": crate::programs::export(vault, str_arg(args, "program_id")?)?
+        })),
         other => anyhow::bail!("Unknown tool '{other}'"),
     }
 }
@@ -685,8 +715,49 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "whoami",
-            "description": "Which agent this hub session belongs to, from the AGENTOS_HUB_TOKEN AgentOS Studio put in your agentos-hub entry. A verified agent may claim, complete, delegate and remember as itself only; an unverified caller is read-only (fetch_pending_tasks, search_shared_memory, recall, project_brief, whoami).",
+            "description": "Which agent this hub session belongs to, from the AGENTOS_HUB_TOKEN AgentOS Studio put in your agentos-hub entry. A verified agent may claim, complete, delegate and remember as itself only; an unverified caller is read-only (fetch_pending_tasks, search_shared_memory, recall, project_brief, list_programs, get_program, whoami).",
             "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
+            "name": "list_programs",
+            "description": "Programs split one large job into parallel threads that run in their own worktrees. Returns each program with its threads, PR links and shared memory.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"limit": {"type": "integer", "description": "Newest N programs, default 50."}}
+            }
+        },
+        {
+            "name": "get_program",
+            "description": "One program by id (P-001 and so on): brief, status, threads, shared memory ledger and the goal behind it.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"program_id": {"type": "string", "description": "Program id such as P-001."}},
+                "required": ["program_id"]
+            }
+        },
+        {
+            "name": "program_remember",
+            "description": "Add a shared memory entry (brief, decision, finding, gotcha, result or note) that every thread of the program reads in its prompt. Written as the verified caller.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "program_id": {"type": "string", "description": "Program id such as P-001."},
+                    "kind": {"type": "string", "enum": ["brief", "decision", "finding", "gotcha", "result", "note"]},
+                    "title": {"type": "string", "description": "One line title."},
+                    "body": {"type": "string", "description": "Detail for the other threads."},
+                    "thread_id": {"type": "string", "description": "Mission id of your thread, so it is not fed back to you."}
+                },
+                "required": ["program_id", "title"]
+            }
+        },
+        {
+            "name": "program_export",
+            "description": "Write a Markdown export of one program to 01_Projects/Programs/Exports/ and return its vault path.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"program_id": {"type": "string", "description": "Program id such as P-001."}},
+                "required": ["program_id"]
+            }
         },
         {
             "name": "search_shared_memory",
@@ -918,6 +989,10 @@ mod tests {
                 "handoff",
                 "agents",
                 "whoami",
+                "list_programs",
+                "get_program",
+                "program_remember",
+                "program_export",
                 "search_shared_memory"
             ]
         );

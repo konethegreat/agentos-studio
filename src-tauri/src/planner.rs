@@ -225,24 +225,30 @@ fn remove_db(db: &Path) {
 /// Ask Hermes to split the goal. Returns the tasks in dependency order; the private database is
 /// removed whether or not the call succeeds.
 pub fn decompose(g: &Goal) -> Result<Vec<PlannedTask>> {
-    let db = plan_db(&g.id);
-    if let Some(dir) = db.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    remove_db(&db);
-    let result = decompose_in(g, &db);
-    remove_db(&db);
-    result
-}
-
-fn decompose_in(g: &Goal, db: &Path) -> Result<Vec<PlannedTask>> {
     let folders: Vec<(String, Option<PathBuf>)> = g
         .repos
         .iter()
         .map(|r| (r.clone(), crate::review_agent::project_dir(r)))
         .collect();
+    decompose_custom(g, &triage_body(g, &folders))
+}
+
+/// Split a job using rules the caller wrote instead of the goal rules. Programs use this: their
+/// threads are independent by default, so the goal rule that serialises same-file tasks is replaced.
+pub fn decompose_custom(g: &Goal, body: &str) -> Result<Vec<PlannedTask>> {
+    let db = plan_db(&g.id);
+    if let Some(dir) = db.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    remove_db(&db);
+    let result = decompose_in(g, &db, body);
+    remove_db(&db);
+    result
+}
+
+fn decompose_in(g: &Goal, db: &Path, body: &str) -> Result<Vec<PlannedTask>> {
     let body_file = db.with_extension("md");
-    std::fs::write(&body_file, triage_body(g, &folders))?;
+    std::fs::write(&body_file, body)?;
     let title: String = g.outcome.trim().chars().take(120).collect();
     let bf = body_file.display().to_string();
     let created = kanban(
@@ -282,6 +288,12 @@ fn decompose_in(g: &Goal, db: &Path) -> Result<Vec<PlannedTask>> {
         tasks.push(parse_show(&shown, &keys)?);
     }
     ordered(&tasks)
+}
+
+/// Record the missions this one must wait for (kv `mission.after.<id>`).
+pub fn set_dependencies(mission_id: &str, deps: &[String]) -> Result<()> {
+    let c = store::open()?;
+    store::kv_set(&c, &after_key(mission_id), &deps.join(","))
 }
 
 fn after_key(mission_id: &str) -> String {
