@@ -6,6 +6,7 @@ export type RailView =
   | "today"
   | "chat"
   | "goals"
+  | "programs"
   | "reports"
   | "projects"
   | "prompts"

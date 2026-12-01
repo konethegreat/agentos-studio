@@ -2238,6 +2238,165 @@ pub async fn goal_approve_plan(
     .await
 }
 
+// ---------------------------------------------------------------------------------------------
+// Programs: one large job split into parallel threads with one shared memory.
+
+#[tauri::command]
+pub async fn program_create(
+    state: State<'_, AppState>,
+    program: crate::programs::NewProgram,
+) -> CmdResult<crate::programs::Program> {
+    let v = current_vault(&state);
+    blocking(move || {
+        let p = crate::programs::create(&program)?;
+        if let Err(e) = crate::programs::write_note(&v, &p.id) {
+            eprintln!("programs: vault note for {} failed: {e:#}", p.id);
+        }
+        crate::programs::plan_in_background(v.root.clone(), p.id.clone());
+        Ok(p)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn programs_list(limit: Option<usize>) -> CmdResult<Vec<crate::programs::ProgramView>> {
+    blocking(move || {
+        let mut out = Vec::new();
+        for p in crate::programs::list(limit.unwrap_or(50))? {
+            out.push(crate::programs::view(&p.id)?);
+        }
+        Ok(out)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn program_detail(id: String) -> CmdResult<crate::programs::ProgramView> {
+    blocking(move || crate::programs::view(&id)).await
+}
+
+/// Plan a program again after the planner failed (it stays in planning with the reason).
+#[tauri::command]
+pub async fn program_plan(
+    state: State<'_, AppState>,
+    id: String,
+) -> CmdResult<crate::programs::Program> {
+    let v = current_vault(&state);
+    blocking(move || crate::programs::plan(&v, &id)).await
+}
+
+/// Watch: approve the plan so the threads may start.
+#[tauri::command]
+pub async fn program_approve_plan(
+    state: State<'_, AppState>,
+    id: String,
+) -> CmdResult<crate::programs::Program> {
+    let v = current_vault(&state);
+    blocking(move || {
+        let p = crate::programs::approve(&id)?;
+        let _ = crate::programs::write_note(&v, &id);
+        Ok(p)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn program_set_status(
+    state: State<'_, AppState>,
+    id: String,
+    status: String,
+) -> CmdResult<crate::programs::Program> {
+    let v = current_vault(&state);
+    blocking(move || {
+        let p = crate::programs::set_status(&id, &status)?;
+        let _ = crate::programs::write_note(&v, &id);
+        Ok(p)
+    })
+    .await
+}
+
+/// The owner writes one shared-memory entry. Agents use the hub tool `program_remember`.
+#[tauri::command]
+pub async fn program_remember(
+    state: State<'_, AppState>,
+    program_id: String,
+    kind: String,
+    title: String,
+    body: String,
+    thread_id: Option<String>,
+) -> CmdResult<crate::programs::MemoryEntry> {
+    let v = current_vault(&state);
+    blocking(move || {
+        let id = crate::programs::remember(
+            &program_id,
+            &kind,
+            &title,
+            &body,
+            "you",
+            thread_id.as_deref().unwrap_or(""),
+        )?;
+        let _ = crate::programs::write_note(&v, &program_id);
+        crate::programs::memory(&program_id)?
+            .into_iter()
+            .find(|e| e.id == id)
+            .ok_or_else(|| anyhow::anyhow!("memory entry vanished after insert"))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn program_memory_edit(
+    state: State<'_, AppState>,
+    id: i64,
+    title: String,
+    body: String,
+) -> CmdResult<crate::programs::MemoryEntry> {
+    let v = current_vault(&state);
+    blocking(move || {
+        let e = crate::programs::edit(id, &title, &body)?;
+        let _ = crate::programs::write_note(&v, &e.program_id);
+        Ok(e)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn program_memory_pin(
+    state: State<'_, AppState>,
+    id: i64,
+    pinned: bool,
+) -> CmdResult<crate::programs::MemoryEntry> {
+    let v = current_vault(&state);
+    blocking(move || {
+        let e = crate::programs::set_pinned(id, pinned)?;
+        let _ = crate::programs::write_note(&v, &e.program_id);
+        Ok(e)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn program_memory_forget(
+    state: State<'_, AppState>,
+    id: i64,
+    program_id: String,
+) -> CmdResult<()> {
+    let v = current_vault(&state);
+    blocking(move || {
+        crate::programs::forget(id)?;
+        let _ = crate::programs::write_note(&v, &program_id);
+        Ok(())
+    })
+    .await
+}
+
+/// Write the portable Markdown bundle; returns its path.
+#[tauri::command]
+pub async fn program_export(state: State<'_, AppState>, id: String) -> CmdResult<String> {
+    let v = current_vault(&state);
+    blocking(move || crate::programs::export(&v, &id)).await
+}
+
 /// Reopen a failed goal: every failed mission is queued for a new attempt under the same goal.
 #[tauri::command]
 pub async fn goal_reopen(state: State<'_, AppState>, id: String) -> CmdResult<GoalDetail> {

@@ -136,7 +136,7 @@ pub fn get(id: &str) -> Result<Option<Mission>> {
     Ok(c.query_row(
         "SELECT id, repo, goal, acceptance, role, agent, status, provider, model,
                 budget_usd, spent_usd, task_id, reviewer, review_verdict, review_note,
-                created_at, updated_at, pr_url, verify_json
+                created_at, updated_at, pr_url, verify_json, program_id
          FROM missions WHERE id = ?1",
         params![id],
         row,
@@ -281,6 +281,29 @@ fn list_rows(limit: usize) -> Result<Vec<rusqlite::Result<Mission>>> {
     Ok(rows.collect())
 }
 
+/// Tag a mission as a thread of a Program.
+pub fn set_program(id: &str, program_id: &str) -> Result<()> {
+    let c = store::open()?;
+    c.execute(
+        "UPDATE missions SET program_id = ?1, updated_at = ?2 WHERE id = ?3",
+        params![program_id, now(), id],
+    )?;
+    Ok(())
+}
+
+/// Every thread of a Program, oldest first.
+pub fn for_program(program_id: &str) -> Result<Vec<Mission>> {
+    let c = store::open()?;
+    let mut st = c.prepare(
+        "SELECT id, repo, goal, acceptance, role, agent, status, provider, model,
+                budget_usd, spent_usd, task_id, reviewer, review_verdict, review_note,
+                created_at, updated_at, pr_url, verify_json
+         FROM missions WHERE program_id = ?1 ORDER BY created_at, id",
+    )?;
+    let rows = st.query_map(params![program_id], row)?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
 fn set_status(c: &Connection, id: &str, from: &[&str], to: &str) -> Result<()> {
     let m = get(id)?.ok_or_else(|| anyhow::anyhow!("no mission '{id}'"))?;
     if !from.contains(&m.status.as_str()) {
@@ -381,13 +404,20 @@ pub fn start(v: &crate::vault::Vault, id: &str) -> Result<Mission> {
     }
     // Conventions and gotchas, ranked to fit (Beyond B3.1).
     let conventions = crate::playbook::for_worker(v, &m.repo);
+    let mut instructions = bus_instructions(&m, &dir, Some(&wt), &conventions);
+    // A thread of a program starts with the shared memory: the brief, every pinned entry, and
+    // what the other threads already learned or shipped.
+    let program = crate::programs::program_of(&m.id)?;
+    if let Some(pid) = program.as_deref() {
+        instructions.push_str(&crate::programs::memory_block(pid, &m.id));
+    }
     let args = crate::vault::DelegateArgs {
         title: m.goal.chars().take(90).collect(),
         assigned_to: m.agent.clone(),
         creator: "agentos-studio".into(),
         project: m.repo.clone(),
-        context_files: context_files(&dir),
-        instructions: bus_instructions(&m, &dir, Some(&wt), &conventions),
+        context_files: context_files_for(&dir, program.as_deref()),
+        instructions,
         priority: "high".into(),
     };
     let task = v.delegate_task(args)?;
@@ -417,7 +447,15 @@ pub fn start(v: &crate::vault::Vault, id: &str) -> Result<Mission> {
 /// The files an agent should read before starting: the shared system context and the
 /// repository's own guide files that exist. Paths are absolute, except vault-relative memory.
 pub fn context_files(dir: &std::path::Path) -> Vec<String> {
+    context_files_for(dir, None)
+}
+
+/// The same list plus the program board when the mission is a thread of one.
+pub fn context_files_for(dir: &std::path::Path, program_id: Option<&str>) -> Vec<String> {
     let mut out = vec!["03_Memory/SYSTEM_CONTEXT.md".to_string()];
+    if let Some(p) = program_id.filter(|p| !p.is_empty()) {
+        out.push(crate::programs::note_rel(p));
+    }
     for f in ["README.md", "CLAUDE.md", "AGENTS.md"] {
         let p = dir.join(f);
         if p.is_file() {

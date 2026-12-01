@@ -6,9 +6,9 @@
 //! `hub.token.<agent>`. Tokens are never logged or returned by any command.
 //!
 //! The hub resolves its caller once at start-up from the variable. A known caller may write as
-//! itself only: `claim_task`, `complete_task`, `delegate_task` (as creator), `remember` and
-//! `write_shared_memory` refuse another agent's name. A caller with no token or an unknown one is
-//! read-only. `whoami` reports which it is.
+//! itself only: `claim_task`, `complete_task`, `delegate_task` (as creator), `remember`,
+//! `write_shared_memory`, `program_remember` and `program_export` refuse an unknown caller. A
+//! caller with no token or an unknown one is read-only. `whoami` reports which it is.
 
 use anyhow::{bail, ensure, Result};
 use rusqlite::Connection;
@@ -20,13 +20,15 @@ pub const AGENTS: [&str; 4] = ["hermes", "claude-code", "qoder", "antigravity"];
 const KV_PREFIX: &str = "hub.token.";
 
 /// Tools an unknown caller may still use.
-pub const READ_ONLY_TOOLS: [&str; 6] = [
+pub const READ_ONLY_TOOLS: [&str; 8] = [
     "agents",
     "fetch_pending_tasks",
     "search_shared_memory",
     "recall",
     "project_brief",
     "whoami",
+    "list_programs",
+    "get_program",
 ];
 
 /// Who is calling the hub. `agent` is None for an unknown caller.
@@ -267,6 +269,8 @@ mod tests {
             "complete_task",
             "remember",
             "write_shared_memory",
+            "program_remember",
+            "program_export",
         ] {
             assert!(check(&anon, t, None)
                 .unwrap_err()

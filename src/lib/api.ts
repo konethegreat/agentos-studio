@@ -633,6 +633,50 @@ export interface GoalDetail {
   spent_usd: number;
 }
 
+/** One large job split into parallel threads that share a memory ledger. */
+export interface Program {
+  id: string;
+  name: string;
+  brief: string;
+  repos: string[];
+  checks: GoalCheck[];
+  goal_id: string | null;
+  status: "planning" | "awaiting" | "running" | "paused" | "done" | "failed";
+  autonomy: AutonomyLevel;
+  created_at: number;
+  updated_at: number;
+}
+
+/** One entry in a program's shared memory. `thread_id` is the writing mission, empty for notes. */
+export interface ProgramMemory {
+  id: number;
+  program_id: string;
+  thread_id: string;
+  kind: "brief" | "decision" | "finding" | "gotcha" | "result" | "note";
+  title: string;
+  body: string;
+  author: string;
+  pinned: boolean;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface ProgramView extends Program {
+  memory: ProgramMemory[];
+  threads: Mission[];
+  open_threads: number;
+  done_threads: number;
+  goal_status: string | null;
+}
+
+export interface NewProgram {
+  name: string;
+  brief: string;
+  repos: string[];
+  checks: GoalCheck[];
+  autonomy: AutonomyLevel | null;
+}
+
 /** Phase D: a question Studio asks the owner; the safe answer is taken at the deadline. */
 export interface Escalation {
   id: string;
@@ -1465,6 +1509,18 @@ export const api = {
   approveGoalPlan: (id: string) => invoke<Goal>("goal_approve_plan", { id }),
   reopenGoal: (id: string) => invoke<GoalDetail>("goal_reopen", { id }),
   resumeGoal: (id: string) => invoke<Goal>("goal_resume", { id }),
+  programs: (limit = 50) => invoke<ProgramView[]>("programs_list", { limit }),
+  programDetail: (id: string) => invoke<ProgramView>("program_detail", { id }),
+  createProgram: (program: NewProgram) => invoke<Program>("program_create", { program }),
+  planProgram: (id: string) => invoke<Program>("program_plan", { id }),
+  approveProgramPlan: (id: string) => invoke<Program>("program_approve_plan", { id }),
+  setProgramStatus: (id: string, status: Program["status"]) => invoke<Program>("program_set_status", { id, status }),
+  programRemember: (programId: string, kind: ProgramMemory["kind"], title: string, body: string, threadId?: string) =>
+    invoke<ProgramMemory>("program_remember", { programId, kind, title, body, threadId: threadId ?? null }),
+  programMemoryEdit: (id: number, title: string, body: string) => invoke<ProgramMemory>("program_memory_edit", { id, title, body }),
+  programMemoryPin: (id: number, pinned: boolean) => invoke<ProgramMemory>("program_memory_pin", { id, pinned }),
+  programMemoryForget: (id: number, programId: string) => invoke<void>("program_memory_forget", { id, programId }),
+  programExport: (id: string) => invoke<string>("program_export", { id }),
   escalations: (limit = 100) => invoke<Escalation[]>("escalations_list", { limit }),
   answerEscalation: (id: string, answer: string) => invoke<Escalation>("escalation_answer", { id, answer }),
   escalationSettings: () => invoke<{ timeout_minutes: number; notify_target: string | null }>("escalation_settings"),

@@ -44,6 +44,7 @@ import { Help } from "./views/Help";
 import { GuideProvider } from "./components/Guides";
 import { Missions } from "./views/Missions";
 import { Goals } from "./views/Goals";
+import { Programs } from "./views/Programs";
 import { Reports } from "./views/Reports";
 import { studio } from "./lib/studio";
 import { NavRail, type RailGroup, type RailView } from "./components/NavRail";
@@ -75,7 +76,7 @@ const GitHubView = lazy(() => import("./views/GitHubView").then((m) => ({ defaul
 const ComputerUse = lazy(() => import("./views/ComputerUse").then((m) => ({ default: m.ComputerUse })));
 const Explorer = lazy(() => import("./views/Explorer").then((m) => ({ default: m.Explorer })));
 
-const VIEWS = ["today", "chat", "goals", "reports", "autonomy", "projects", "prompts", "skills", "capabilities", "memory", "context", "help", "explorer", "github", "artifacts", "mission", "control", "fleet", "agents", "timeline", "computer", "constitution", "updates", "safety", "setup", "diagnostics"] as const;
+const VIEWS = ["today", "chat", "goals", "programs", "reports", "autonomy", "projects", "prompts", "skills", "capabilities", "memory", "context", "help", "explorer", "github", "artifacts", "mission", "control", "fleet", "agents", "timeline", "computer", "constitution", "updates", "safety", "setup", "diagnostics"] as const;
 type View = (typeof VIEWS)[number];
 const isView = (v: string): v is View => (VIEWS as readonly string[]).includes(v);
 
@@ -104,6 +105,7 @@ const GROUPS: RailGroup[] = [
     defaultView: "goals",
     tabs: [
       { id: "goals", label: "Goals", hint: "One sentence in, finished work out: outcomes, done checks, autonomy and the missions each goal created" },
+      { id: "programs", label: "Programs", hint: "One large job split into independent threads that run in parallel and share one memory the owner can pin, correct and export" },
       { id: "mission", label: "Missions", hint: "Dispatch missions and follow the Agent Bus board live" },
       { id: "timeline", label: "Run timeline", hint: "Who did what on a mission across agents: handoffs, asks, tool calls, approvals, cost and duration, with replay" },
       { id: "reports", label: "Reports", hint: "The record of what the orchestrator and the fleet did in every repository. Read it; nothing here needs you." },
@@ -570,6 +572,7 @@ function Studio() {
             {view === "fleet" && <FleetManager repos={repos} scanning={scanning} onRescan={scan} />}
             {view === "agents" && <Agents />}
             {view === "goals" && <Goals target={noticeTarget} />}
+            {view === "programs" && <Programs target={noticeTarget} />}
             {view === "reports" && <Reports />}
             {view === "timeline" && <Timeline />}
             {view === "artifacts" && <Artifacts />}
