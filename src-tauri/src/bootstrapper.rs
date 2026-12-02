@@ -81,7 +81,7 @@ fn comp(
 
 /// Full supported catalog size, kept in step with `mcp_stdio::tool_definitions` for parity tests.
 /// A healthy self-test may list fewer tools, including none, under the caller's policies.
-pub const HUB_TOOLS: usize = 23;
+pub const HUB_TOOLS: usize = 24;
 
 fn optional(mut c: Component) -> Component {
     c.optional = true;
@@ -1317,7 +1317,7 @@ mod tests {
         assert_eq!(tools.as_array().unwrap().len(), HUB_TOOLS);
         assert_eq!(
             parse_bus_selftest(&selftest_text(&selftest_replies(tools))).unwrap(),
-            23
+            HUB_TOOLS
         );
     }
 

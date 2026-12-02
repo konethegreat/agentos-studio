@@ -21,6 +21,15 @@ const MAX_READ_IDS: usize = 4096;
 const MAX_NOTICE_ID_BYTES: usize = 512;
 const SHOWN_KEY: &str = "notices.os_shown_until";
 pub const OS_SWITCH_KEY: &str = "notices.os";
+/// Attention events (refused tools, failed connectors and capabilities), coalesced per key.
+const EVENTS_KEY: &str = "notices.events";
+/// Repeat events with the same key inside this quiet period update the open notice instead of
+/// raising a second one, so a command retried in a loop does not fill the list.
+const EVENT_QUIET_SECS: i64 = 10 * 60;
+const EVENT_WINDOW_SECS: i64 = 14 * 24 * 3600;
+const MAX_EVENTS: usize = 200;
+/// Refusals in the audit trail stay listed this long.
+const DENIED_WINDOW_SECS: i64 = 24 * 3600;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Notice {
@@ -49,6 +58,122 @@ fn short(s: &str, n: usize) -> String {
     } else {
         one.chars().take(n).collect::<String>() + "..."
     }
+}
+
+/// One recorded attention event. The key identifies the source (agent plus tool, connector id,
+/// capability id); first_at anchors the notice id so an acknowledgment survives coalescing.
+#[derive(Debug, Clone, Serialize, serde::Deserialize, PartialEq)]
+pub struct Event {
+    pub key: String,
+    /// denied, connector_failed, capability_failed
+    pub kind: String,
+    pub title: String,
+    pub detail: String,
+    pub view: String,
+    #[serde(default)]
+    pub repo: Option<String>,
+    pub first_at: i64,
+    pub last_at: i64,
+    #[serde(default = "one")]
+    pub count: u32,
+}
+
+fn one() -> u32 {
+    1
+}
+
+fn events_in(c: &Connection) -> Result<Vec<Event>> {
+    match store::kv_get(c, EVENTS_KEY)? {
+        Some(value) => serde_json::from_str(&value).context("invalid notices.events"),
+        None => Ok(Vec::new()),
+    }
+}
+
+fn save_events_in(c: &Connection, events: &[Event]) -> Result<()> {
+    store::kv_set(c, EVENTS_KEY, &serde_json::to_string(events)?)
+}
+
+/// Record one attention event, coalescing repeats inside the quiet period and pruning old ones.
+#[allow(clippy::too_many_arguments)]
+pub fn record_event_in(
+    c: &Connection,
+    now: i64,
+    key: &str,
+    kind: &str,
+    title: &str,
+    detail: &str,
+    view: &str,
+    repo: Option<&str>,
+) -> Result<()> {
+    ensure!(
+        !key.is_empty() && key.len() <= MAX_NOTICE_ID_BYTES && !key.chars().any(char::is_control),
+        "attention event key must be 1 to {MAX_NOTICE_ID_BYTES} bytes without control characters"
+    );
+    let mut events = events_in(c)?;
+    match events.iter_mut().find(|e| e.key == key) {
+        Some(e) if now - e.last_at <= EVENT_QUIET_SECS => {
+            e.last_at = e.last_at.max(now);
+            e.count = e.count.saturating_add(1);
+            e.detail = detail.to_string();
+            e.title = title.to_string();
+        }
+        _ => {
+            events.retain(|e| e.key != key);
+            events.push(Event {
+                key: key.to_string(),
+                kind: kind.to_string(),
+                title: title.to_string(),
+                detail: detail.to_string(),
+                view: view.to_string(),
+                repo: repo.map(str::to_string),
+                first_at: now,
+                last_at: now,
+                count: 1,
+            });
+        }
+    }
+    events.retain(|e| now - e.last_at <= EVENT_WINDOW_SECS);
+    events.sort_by_key(|e| std::cmp::Reverse(e.last_at));
+    events.truncate(MAX_EVENTS);
+    save_events_in(c, &events)
+}
+
+/// A bounded event key for a free-form source (URL, token, id): prefix plus a short hash.
+pub fn key_for(prefix: &str, detail: &str) -> String {
+    let hash: String = Sha256::digest(detail.as_bytes())
+        .iter()
+        .take(8)
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!("{prefix}.{hash}")
+}
+
+/// Record an event against the default store, silently skipping in tests without an override.
+/// A notice that cannot be written must never fail the action that raised it.
+pub fn record_event(
+    key: &str,
+    kind: &str,
+    title: &str,
+    detail: &str,
+    view: &str,
+    repo: Option<&str>,
+) {
+    if store::db_path_opt().is_none() {
+        return;
+    }
+    let Ok(c) = store::open() else {
+        return;
+    };
+    let _ = record_event_in(
+        &c,
+        chrono::Utc::now().timestamp(),
+        key,
+        kind,
+        title,
+        detail,
+        view,
+        repo,
+    );
 }
 
 fn read_ids_in(c: &Connection) -> Result<BTreeSet<String>> {
@@ -232,6 +357,72 @@ pub fn list_in(c: &Connection, now: i64) -> Result<Vec<Notice>> {
             open: true,
         });
     }
+    // Recorded attention events: refused hub tools, connectors and capabilities that failed.
+    // One notice per key; a repeat after a quiet gap raises a fresh notice.
+    for e in events_in(c)?
+        .into_iter()
+        .filter(|e| now - e.last_at <= WINDOW_SECS)
+    {
+        let times = if e.count > 1 {
+            format!(" (seen {} times)", e.count)
+        } else {
+            String::new()
+        };
+        out.push(Notice {
+            id: format!("event.{}.{}", e.key, e.first_at),
+            entity_id: e.key.clone(),
+            repo: e.repo.clone(),
+            kind: e.kind.clone(),
+            title: e.title.clone(),
+            detail: format!("{}{times}", short(&e.detail, 140)),
+            view: e.view.clone(),
+            at: e.last_at,
+            unread: e.last_at > read_until,
+            open: true,
+        });
+    }
+    // Anything the audit trail refused in the last day, grouped per action and target, so the
+    // owner sees which permission is blocking work without opening Safety.
+    let mut q = c.prepare(
+        "SELECT action, target, MAX(at), COUNT(*) FROM audit
+         WHERE outcome = 'denied' AND at >= ?1
+         GROUP BY action, target ORDER BY MAX(at) DESC LIMIT 20",
+    )?;
+    for r in q.query_map(params![now - DENIED_WINDOW_SECS], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, i64>(2)?,
+            r.get::<_, i64>(3)?,
+        ))
+    })? {
+        let (action, target, at, count) = r?;
+        let hash: String = Sha256::digest(format!("{action}|{target}"))
+            .iter()
+            .take(8)
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let times = if count > 1 {
+            format!(" ({count} attempts)")
+        } else {
+            String::new()
+        };
+        out.push(Notice {
+            id: format!("denied.{action}.{hash}"),
+            entity_id: target.clone(),
+            repo: None,
+            kind: "denied".into(),
+            title: format!("Blocked: {action}"),
+            detail: format!(
+                "{} was refused by a permission policy{times}. Open Safety to review or allow it.",
+                short(&target, 90)
+            ),
+            view: "safety".into(),
+            at,
+            unread: at > read_until,
+            open: true,
+        });
+    }
     for notice in &mut out {
         notice.unread &= !read_ids.contains(&notice.id);
     }
@@ -290,7 +481,14 @@ pub fn take_for_os_in(c: &Connection, now: i64) -> Result<Vec<Notice>> {
             .filter(|n| {
                 matches!(
                     n.kind.as_str(),
-                    "question" | "goal_done" | "goal_failed" | "goal_plan" | "mission_blocked"
+                    "question"
+                        | "goal_done"
+                        | "goal_failed"
+                        | "goal_plan"
+                        | "mission_blocked"
+                        | "denied"
+                        | "connector_failed"
+                        | "capability_failed"
                 )
             })
             .collect(),
@@ -795,5 +993,95 @@ mod tests {
         assert_eq!(finished, ["goal_done", "goal_failed", "mission_failed"]);
         let after = list_in(&c, t + 2 + WINDOW_SECS).unwrap();
         assert!(after.iter().all(|n| n.open));
+    }
+
+    #[test]
+    fn attention_events_coalesce_and_alert_again_after_a_quiet_gap() {
+        let c = store::test_conn();
+        let t = 1_800_000_000;
+        record_event_in(
+            &c,
+            t,
+            "tool.qoder.deploy",
+            "denied",
+            "qoder was blocked from deploy",
+            "Blocked by policy",
+            "safety",
+            Some("agentos-studio"),
+        )
+        .unwrap();
+        let first = list_in(&c, t + 10).unwrap();
+        assert_eq!(first.len(), 1);
+        let id = first[0].id.clone();
+        assert_eq!(first[0].kind, "denied");
+        assert_eq!(first[0].repo.as_deref(), Some("agentos-studio"));
+        assert!(first[0].unread && first[0].open);
+        mark_read_in(&c, std::slice::from_ref(&id), t + 10).unwrap();
+        // A retry inside the quiet window updates the same notice and keeps it read.
+        record_event_in(
+            &c,
+            t + 60,
+            "tool.qoder.deploy",
+            "denied",
+            "qoder was blocked from deploy",
+            "Still blocked",
+            "safety",
+            Some("agentos-studio"),
+        )
+        .unwrap();
+        let repeat = list_in(&c, t + 120).unwrap();
+        assert_eq!(repeat.len(), 1);
+        assert_eq!(repeat[0].id, id);
+        assert!(!repeat[0].unread);
+        assert_eq!(repeat[0].detail, "Still blocked (seen 2 times)");
+        // After a quiet gap the same key is a fresh notice.
+        record_event_in(
+            &c,
+            t + 700,
+            "tool.qoder.deploy",
+            "denied",
+            "qoder was blocked from deploy",
+            "Still blocked",
+            "safety",
+            None,
+        )
+        .unwrap();
+        let fresh = list_in(&c, t + 710).unwrap();
+        assert_eq!(fresh.len(), 1);
+        assert_ne!(fresh[0].id, id);
+        assert!(fresh[0].unread);
+    }
+
+    #[test]
+    fn audit_denials_appear_as_safety_notices_for_a_day() {
+        let c = store::test_conn();
+        let t = 1_800_000_000;
+        c.execute(
+            "INSERT INTO audit (at, action, target, detail, outcome) VALUES
+             (?1, 'file.write', 'C:/repo/a.rs', 'outside the worktree', 'denied'),
+             (?2, 'tool.call', 'rm -rf', 'policy', 'denied'),
+             (?3, 'update.apply', 'studio', 'ok', 'ok')",
+            params![t, t + 1, t + 2],
+        )
+        .unwrap();
+        let notices = list_in(&c, t + 10).unwrap();
+        let denied: Vec<_> = notices.iter().filter(|n| n.kind == "denied").collect();
+        assert_eq!(denied.len(), 2);
+        assert!(denied
+            .iter()
+            .all(|n| n.view == "safety" && n.open && n.unread));
+        // Grouped per action and target: a repeat counts, it does not add a row.
+        c.execute(
+            "INSERT INTO audit (at, action, target, detail, outcome)
+             VALUES (?1, 'file.write', 'C:/repo/a.rs', 'again', 'denied')",
+            params![t + 3],
+        )
+        .unwrap();
+        let again = list_in(&c, t + 10).unwrap();
+        assert_eq!(again.iter().filter(|n| n.kind == "denied").count(), 2);
+        assert!(again.iter().any(|n| n.detail.contains("2 attempts")));
+        // Refusals older than a day drop out.
+        let later = list_in(&c, t + DENIED_WINDOW_SECS + 100).unwrap();
+        assert!(later.iter().all(|n| n.kind != "denied"));
     }
 }

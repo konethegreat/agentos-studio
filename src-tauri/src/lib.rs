@@ -89,6 +89,7 @@ pub mod prompts;
 pub mod provenance;
 pub mod provider_health;
 pub mod pty;
+pub mod public_apis;
 pub mod quota_grid;
 pub mod receipts;
 pub mod recovery;
@@ -533,6 +534,7 @@ pub fn run_gui() {
             commands::install_skill,
             commands::remove_skill,
             commands::update_skills,
+            commands::public_apis_catalog,
             commands::working_dir_default,
             commands::set_working_dir,
             commands::get_pref,

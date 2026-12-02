@@ -382,25 +382,43 @@ pub fn set_test_db(path: Option<PathBuf>) {
 }
 
 pub fn db_path() -> PathBuf {
-    #[cfg(test)]
-    {
-        let mut found = None;
-        TEST_DB.with(|c| found = c.borrow().clone());
-        if let Some(p) = found {
-            return p;
-        }
-    }
-    if let Ok(p) = std::env::var("AGENTOS_STUDIO_DB") {
-        if !p.trim().is_empty() {
-            return PathBuf::from(p);
-        }
+    if let Some(p) = db_path_opt() {
+        return p;
     }
     #[cfg(test)]
     panic!(
         "a test reached the live Studio store; set store::set_test_db or AGENTOS_STUDIO_DB first"
     );
     #[cfg(not(test))]
-    studio_dir().join("studio.db")
+    unreachable!("db_path_opt always returns a path outside tests")
+}
+
+/// The store path when one is configured. A test without an override gets None instead of
+/// panicking, so background notice writers can skip quietly.
+pub fn db_path_opt() -> Option<PathBuf> {
+    #[cfg(test)]
+    {
+        let mut found = None;
+        TEST_DB.with(|c| found = c.borrow().clone());
+        if let Some(p) = found {
+            return Some(p);
+        }
+        if let Ok(p) = std::env::var("AGENTOS_STUDIO_DB") {
+            if !p.trim().is_empty() {
+                return Some(PathBuf::from(p));
+            }
+        }
+        None
+    }
+    #[cfg(not(test))]
+    {
+        if let Ok(p) = std::env::var("AGENTOS_STUDIO_DB") {
+            if !p.trim().is_empty() {
+                return Some(PathBuf::from(p));
+            }
+        }
+        Some(studio_dir().join("studio.db"))
+    }
 }
 
 /// Open (and migrate) the store at the default location.

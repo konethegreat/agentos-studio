@@ -296,6 +296,17 @@ pub fn call_tool(vault: &Vault, name: &str, args: &Value) -> anyhow::Result<Valu
     if let Err(msg) =
         crate::permissions::check_scoped(me.agent.as_deref(), repo.as_deref(), "agentos-hub", name)
     {
+        // Surface the refusal in the attention centre so a blocked agent is visible in the app
+        // instead of only in a tool result the owner never sees.
+        let who = me.agent.as_deref().unwrap_or("unknown agent");
+        crate::notices::record_event(
+            &format!("tool.{who}.{name}"),
+            "denied",
+            &format!("{who} was blocked from {name}"),
+            &msg,
+            "safety",
+            repo.as_deref(),
+        );
         anyhow::bail!("{msg}");
     }
     // Identity: who may write, and only as themselves.
@@ -476,6 +487,14 @@ pub fn call_tool(vault: &Vault, name: &str, args: &Value) -> anyhow::Result<Valu
                 cards.retain(|c| c.name == name);
             }
             Ok(serde_json::to_value(cards)?)
+        }
+        "search_public_apis" => {
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(10) as usize;
+            Ok(serde_json::to_value(crate::public_apis::search(
+                args.get("query").and_then(Value::as_str).unwrap_or(""),
+                args.get("category").and_then(Value::as_str),
+                limit,
+            )?)?)
         }
         "list_programs" => {
             let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(50) as usize;
@@ -669,6 +688,18 @@ pub fn tool_definitions() -> Value {
                 "type": "object",
                 "properties": {"repo": {"type": "string", "description": "Repository or project name, for example agentos-studio."}},
                 "required": ["repo"]
+            }
+        },
+        {
+            "name": "search_public_apis",
+            "description": "Search the cached public-apis catalog (the github.com/public-apis list of free APIs) by name, description or category. Returns each API's link, auth and CORS so you can pick one without browsing the repository. Studio fetches and caches the catalog; if it has never been fetched, the error says how.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Words to match against the API name, description or category."},
+                    "category": {"type": "string", "description": "Optional exact category, for example Animals."},
+                    "limit": {"type": "integer", "default": 10, "description": "Maximum results, 1 to 50."}
+                }
             }
         },
         {
@@ -985,6 +1016,7 @@ mod tests {
                 "recall",
                 "remember",
                 "project_brief",
+                "search_public_apis",
                 "ask_agent",
                 "handoff",
                 "agents",
