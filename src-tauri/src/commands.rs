@@ -1833,9 +1833,7 @@ pub async fn update_skills() -> CmdResult<String> {
 
 /// The public-apis catalog: the cached copy, or a fresh fetch from GitHub when asked.
 #[tauri::command]
-pub async fn public_apis_catalog(
-    refresh: Option<bool>,
-) -> CmdResult<crate::public_apis::Catalog> {
+pub async fn public_apis_catalog(refresh: Option<bool>) -> CmdResult<crate::public_apis::Catalog> {
     let refresh = refresh.unwrap_or(false);
     blocking(move || crate::public_apis::get(refresh, chrono::Utc::now().timestamp())).await
 }
@@ -2629,7 +2627,8 @@ pub async fn extension_run(
     approved: Option<bool>,
 ) -> CmdResult<crate::extension_runtime::RunRecord> {
     let id = req.id.clone();
-    let result = blocking(move || crate::extension_runtime::run(&req, approved.unwrap_or(false))).await;
+    let result =
+        blocking(move || crate::extension_runtime::run(&req, approved.unwrap_or(false))).await;
     if let Err(msg) = &result {
         crate::notices::record_event(
             &format!("capability.run.{id}"),

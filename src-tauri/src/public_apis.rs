@@ -115,7 +115,11 @@ pub fn parse(markdown: &str) -> Vec<Entry> {
             description: cols[1].trim().to_string(),
             auth: cols[2].trim().to_string(),
             https: yes(cols[3]),
-            cors: if cors.is_empty() { "Unknown".into() } else { cors },
+            cors: if cors.is_empty() {
+                "Unknown".into()
+            } else {
+                cors
+            },
             link,
             category: category.clone(),
         });
@@ -133,9 +137,7 @@ fn fetch(now: i64) -> Result<Catalog> {
         .method("GET")
         .uri(SOURCE_URL)
         .body(())?;
-    let res = agent
-        .run(req)
-        .context("fetching the public-apis list")?;
+    let res = agent.run(req).context("fetching the public-apis list")?;
     let text = res
         .into_body()
         .read_to_string()
@@ -163,14 +165,12 @@ pub fn save(catalog: &Catalog) -> Result<()> {
 
 fn save_at(path: &Path, catalog: &Catalog) -> Result<()> {
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)
-            .with_context(|| format!("creating {}", dir.display()))?;
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
     let tmp = path.with_extension("json.tmp");
     let text = serde_json::to_vec(catalog)?;
     std::fs::write(&tmp, text).with_context(|| format!("writing {}", tmp.display()))?;
-    std::fs::rename(&tmp, path)
-        .with_context(|| format!("replacing {}", path.display()))?;
+    std::fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))?;
     Ok(())
 }
 
@@ -182,8 +182,8 @@ fn load_at(path: &Path) -> Result<Option<Catalog>> {
     if !path.exists() {
         return Ok(None);
     }
-    let text = std::fs::read_to_string(path)
-        .with_context(|| format!("reading {}", path.display()))?;
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     let catalog: Catalog =
         serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
     Ok(Some(catalog))
@@ -205,15 +205,10 @@ pub fn search(query: &str, category: Option<&str>, limit: usize) -> Result<Vec<E
     search_at(&cache_path(), query, category, limit)
 }
 
-fn search_at(
-    path: &Path,
-    query: &str,
-    category: Option<&str>,
-    limit: usize,
-) -> Result<Vec<Entry>> {
+fn search_at(path: &Path, query: &str, category: Option<&str>, limit: usize) -> Result<Vec<Entry>> {
     let Some(catalog) = load_at(path)? else {
         bail!(
-            "the public-apis catalog has not been fetched yet; open API catalog in Studio and press Refresh, or call public_apis_catalog first"
+            "the public-apis catalog has not been fetched yet; open Code > Public APIs in Studio and press Refresh from GitHub, or call public_apis_catalog first"
         );
     };
     let q = query.trim().to_lowercase();
@@ -274,14 +269,15 @@ Intro text.
     #[test]
     fn an_empty_or_reformatted_list_parses_to_nothing() {
         assert!(parse("# Public APIs\n\nNo tables.").is_empty());
-        assert!(parse("| API | Description | Auth | HTTPS | CORS |\n|:---|:---|:---|:---|:---|").is_empty());
+        assert!(
+            parse("| API | Description | Auth | HTTPS | CORS |\n|:---|:---|:---|:---|:---|")
+                .is_empty()
+        );
     }
 
     #[test]
     fn escaped_pipes_stay_inside_a_description() {
-        let rows = parse(
-            "### Test\n| [One](https://one.example/) | a \\| b | No | Yes | Yes |\n",
-        );
+        let rows = parse("### Test\n| [One](https://one.example/) | a \\| b | No | Yes | Yes |\n");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].description, "a | b");
     }
@@ -320,9 +316,19 @@ Intro text.
         };
         save_at(&path, &catalog).unwrap();
         assert_eq!(search_at(&path, "axolotl", None, 10).unwrap().len(), 1);
-        assert_eq!(search_at(&path, "daily", None, 10).unwrap()[0].name, "Cat Facts");
-        assert_eq!(search_at(&path, "", Some("art & design"), 10).unwrap().len(), 1);
-        assert!(search_at(&path, "nothing-matches-this", None, 10).unwrap().is_empty());
+        assert_eq!(
+            search_at(&path, "daily", None, 10).unwrap()[0].name,
+            "Cat Facts"
+        );
+        assert_eq!(
+            search_at(&path, "", Some("art & design"), 10)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(search_at(&path, "nothing-matches-this", None, 10)
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
