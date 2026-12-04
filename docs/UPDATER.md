@@ -24,8 +24,12 @@ refuses an update whose signature does not match the public key compiled into th
    `gh secret set TAURI_SIGNING_PRIVATE_KEY --repo <owner>/<repo> < <private key file>`
    and set `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` to empty when the key has no password.
 4. Build with `bundle.createUpdaterArtifacts: true` so the installers get `.sig` files.
-5. Publish a release from a tag. `tauri-action` uploads the installers, their signatures and
-   `latest.json`.
+5. Publish a release from a tag. `tauri-action` uploads the installers, their signatures and a
+   per-platform `latest.json`, and then the `feed` job in `release.yml` rewrites `latest.json` from
+   the release's own assets so it always lists every platform, and fails the release if the public
+   URL does not serve that version for all of them. The per-job files alone are not enough: two
+   matrix jobs can read the previous file before the other's upload lands, and the loser's
+   platform keys disappear (`v2.10.2` shipped without its Windows keys this way).
 6. To rotate, generate a new pair, replace the pubkey, re-issue a release, and set the new secret.
    Old installs will refuse updates signed with the old key only after the pubkey changes, so ship
    one release with the old key that contains the new pubkey.
