@@ -62,9 +62,11 @@ version = "2.10.1"
 dependencies = [
  "agent-client-protocol",
  "anyhow",
+ "base64 0.23.1",
  "chrono",
  "dirs 6.0.0",
  "ed25519-dalek",
+ "minisign-verify",
  "notify",
  "portable-pty",
  "regex",

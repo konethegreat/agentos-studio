@@ -307,7 +307,14 @@ pub fn audit_in(
     detail: &str,
     outcome: &str,
 ) -> Result<()> {
-    let detail: String = detail.chars().take(4000).collect();
+    // Audit rows are shown in Safety and exported in reports, so a credential that reached a
+    // summary or an error message must not be copied into them. Redact before truncating, so a
+    // secret near the cut cannot survive half-written.
+    let target = crate::constitution_gate::redact(target);
+    let detail: String = crate::constitution_gate::redact(detail)
+        .chars()
+        .take(4000)
+        .collect();
     c.execute(
         "INSERT INTO audit (at, action, target, detail, outcome) VALUES (?1, ?2, ?3, ?4, ?5)",
         rusqlite::params![store::now(), action, target, detail, outcome],
@@ -988,6 +995,34 @@ mod tests {
         let log = list_audit_in(&c, 10, None).unwrap();
         assert!(log.iter().any(|a| a.outcome == "denied"));
         assert!(log.iter().any(|a| a.action == "permissions.set"));
+    }
+
+    #[test]
+    fn audit_rows_redact_credentials_before_truncation() {
+        let c = store::test_conn();
+        // Built at runtime so secret scanners do not read this fixture as a real credential.
+        let token = ["ghp", "notareal", "token0123456789"].join("_");
+        audit_in(
+            &c,
+            "update.apply",
+            "AgentOS.Studio_2.10.1_x64-setup.exe",
+            &format!("downloaded with Authorization: Bearer {token}"),
+            "ok",
+        )
+        .unwrap();
+        let log = list_audit_in(&c, 1, None).unwrap();
+        assert!(!log[0].detail.contains(&token));
+        assert!(log[0].detail.contains("[redacted:"), "{}", log[0].detail);
+        assert_eq!(log[0].target, "AgentOS.Studio_2.10.1_x64-setup.exe");
+
+        audit_in(&c, "update.apply", "", "plain progress line", "ok").unwrap();
+        let log = list_audit_in(&c, 1, None).unwrap();
+        assert_eq!(log[0].detail, "plain progress line");
+
+        let long = "x".repeat(5000);
+        audit_in(&c, "update.apply", "", &long, "ok").unwrap();
+        let log = list_audit_in(&c, 1, None).unwrap();
+        assert_eq!(log[0].detail.chars().count(), 4000);
     }
 
     #[test]

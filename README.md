@@ -42,7 +42,7 @@ Wiring a multi-agent setup by hand means hours of `PATH` fixes, CLI installs, OA
 Updates that work when GitHub's anonymous API quota is spent.
 
 - **Update check fallback.** When the GitHub API refuses a Studio check (an exhausted anonymous quota returns 403), the published updater feed on github.com supplies the newest version, so the card shows the update instead of "Could not check".
-- **Installer verification fallback.** If the API cannot supply the asset digest, the installer is downloaded from the release tag and verified against the published `SHA256SUMS` file, which ships beside every release.
+- **Installer verification fallback.** If the API cannot supply the asset digest, the installer is downloaded from the release tag and verified against the published `SHA256SUMS` file, which ships beside every release. Either way the minisign signature ships beside the installer and is verified against the embedded key before anything runs.
 - **Honest apply errors.** Pressing Update when the version cannot be confirmed now says "Could not confirm the latest AgentOS Studio version: ... Nothing was changed." It no longer claims the app is already up to date.
 - **Quota-friendly focus checks.** A window that regains focus checks at most once every 10 minutes; checks at start and every 3 hours are unchanged.
 
@@ -849,7 +849,10 @@ An **auto-apply policy** at the top of the screen decides what updates without a
 
 Updates run one path from the banner, the StatusBar chip and the Update Center: download, verify,
 record, install, and for Studio run the installer, wait for it, start the installed app and exit the
-old process. A plugin that fails its batch update is retried on its own.
+old process. A plugin that fails its batch update is retried on its own. Studio installers are
+signed with minisign, and the app verifies that signature against its embedded public key before
+the setup program runs, so a checksum served by a different account is not enough to install
+anything.
 
 Every update is recorded first, under `%APPDATA%\agentos-studio\backups` (or the platform config directory):
 
@@ -860,7 +863,7 @@ Every update is recorded first, under `%APPDATA%\agentos-studio\backups` (or the
 | Antigravity CLI | The installed version is recorded | `agy update` | Not from Studio; install the previous release again from the Antigravity CLI releases |
 | Qoder CLI | The installed version is recorded | `qoder update`, or `qodercli update` when that is the installed binary | `npm install -g @qoder-ai/qodercli@<version>` |
 | Hermes plugins | The installed versions are recorded | `hermes plugins update`, then `hermes plugins update <name>` for any plugin the batch missed | Not from Studio; Hermes keeps each plugin's previous commit in its own history |
-| Studio | The installed version is recorded | Downloads the release installer, verifies its SHA-256 against GitHub's digest, or the published `SHA256SUMS` file when the GitHub API is unavailable, runs it, waits for it to finish, starts the installed app and exits the old process. If the latest version cannot be confirmed, nothing is downloaded and the card says so | Installs the previous release the same way |
+| Studio | The installed version is recorded | Downloads the release installer, verifies its SHA-256 against GitHub's digest (or the published `SHA256SUMS` file when the GitHub API is unavailable) and its minisign signature against the key embedded in the app, runs it, waits for it to finish, starts the installed app and exits the old process. If the latest version cannot be confirmed, nothing is downloaded and the card says so | Installs the previous release the same way |
 
 Studio copies built from source (running out of `target\release`) are not replaced by an installer; the card says to pull and rebuild instead. Agents do not run the app exe itself: their `agentos-hub` registration points at a versioned copy (see MCP and Providers), so an installed app updates in place.
 
