@@ -140,7 +140,7 @@ phase before it, so nothing is scheduled that cannot be built yet.
 | Area | Ships |
 |---|---|
 | Hermes parity | Embedded PTY terminal (xterm.js + portable-pty) with tabs for PowerShell or your shell, interactive Hermes, Hermes TUI and Claude Code. "Continue in terminal" opens the current chat with `hermes --resume <id>` (or `claude --resume <id>`) in the same folder. |
-| Updates | Hermes (`hermes update --check` plus release notes), Claude Code (npm registry plus CHANGELOG), Studio (GitHub releases). Checked at start and every 6 hours. In-app banner, OS notification, Update, Skip this version, Remind me later. Backups before every update, rollback from the Update Center. |
+| Updates | Hermes (`hermes update --check` plus release notes), Claude Code (npm registry plus CHANGELOG), Studio (GitHub releases, with the updater feed and published checksums as fallbacks when the API is rate limited). Checked at start, every 3 hours and on window focus (at most once every 10 minutes). In-app banner, OS notification, Update, Skip this version, Remind me later. Backups before every update, rollback from the Update Center. |
 | Organisation | Workspaces > folders > sub-folders > chats in `studio.db`. Drag and drop, rename, pin, tags, search, archive. Folders map to directories and auto-collect chats run inside them, link to Hermes projects, and hold file attachments that are passed to the agent. |
 | GitHub | Auth status, repos, branches, commits, PRs (diff, checks, review, merge, create), issues (create, comment, close), Actions (runs, failed logs, rerun). "Ask Hermes" hands any PR, issue or failed run to the chat. `/gh` slash command. |
 | Safety | Per-action permission policies (allow, ask, deny) enforced in Rust, approval modal, audit log view. |
