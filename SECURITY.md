@@ -41,5 +41,20 @@ Out of scope:
 
 ## Handling secrets
 
-Never include tokens, keys, profiles, vault contents or personal data in a report. The app stores
-the GitHub token in the OS keyring and writes no secrets to the Studio store or the vault.
+Never include tokens, keys, profiles, vault contents or personal data in a report.
+
+Studio keeps no secret in its own store or in the vault:
+
+- **Hub tokens.** Studio generates a random token for each agent, writes it into that agent's
+  agentos-hub entry as `AGENTOS_HUB_TOKEN`, and stores only its SHA-256 in the Studio store. No
+  command returns a token.
+- **GitHub.** When the GitHub MCP server is installed, Studio reads the token from the owner's
+  `gh` CLI (`gh auth token`) and writes it, as plain text, into that server's entry in the agent
+  configs the owner selects. Those files are the ones the agents read at start-up. Studio does not
+  copy the token into its store.
+- **Updates.** Release installers are verified by SHA-256 and by their minisign signature against
+  the key embedded in the app, before the setup program runs. The embedded key is
+  `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`, and a test keeps the two copies
+  identical.
+- **Audit log.** Audit rows pass through the credential redactor before they are stored, so a token
+  echoed by a tool or an error message is recorded as `[redacted: ...]`.
