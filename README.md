@@ -37,6 +37,16 @@ Wiring a multi-agent setup by hand means hours of `PATH` fixes, CLI installs, OA
 - **Public APIs catalog.** The public-apis list (about 2,700 APIs across 50 categories) is fetched once from GitHub, cached on disk and searchable in Code > Public APIs and by agents through the `search_public_apis` hub tool: filter by category, auth and HTTPS, then copy a ready prompt for any entry. [docs/PUBLIC-APIS.md](docs/PUBLIC-APIS.md).
 - **Agent Bus, fleet manager and constitution studio.** The live queue board over your vault with mission search, status filters and a waiting line that names the reason a mission has not started, rule sync for every local repository, and one-click broadcast of your agent constitution, all from v0.1.
 
+## What is new in 2.10.0
+
+Attention, a working API catalog, and a skills storefront.
+
+- **Needs attention.** The bell now collects refused tool calls, failed connectors, failed capabilities and audit denials in one panel, with optional Windows alerts. Events coalesce per source with a ten minute quiet period, so a retry loop does not flood you, and an item stays until you mark it read. Choosing an item opens the screen that can fix it.
+- **Public APIs.** The public-apis catalog (about 2,700 APIs across 50 categories) is fetched from GitHub, cached on disk and searchable in Code > Public APIs. Filter by category, auth and HTTPS, copy a ready prompt or open the API home page. Agents read the same cache through the new `search_public_apis` hub tool, which never touches the network.
+- **Skills storefront.** Skills now has Installed and Discover tabs: search the hub, see the source and trust level for each result, and install without leaving the screen. Update all still runs from the header. The hub is now 24 tools.
+
+No store migration: notices and the catalog cache live in kv and a JSON file.
+
 ## What is new in 2.9.0
 
 Programs: one large job becomes 2 to 6 independent threads that run in parallel on your machine and share one memory ledger.
@@ -44,7 +54,7 @@ Programs: one large job becomes 2 to 6 independent threads that run in parallel 
 - **A Program is a goal that plans for parallelism.** The threads are ordinary missions, so each keeps its own worktree, branch, review gate, merge gate and the recovery supervisor. The plan rules make independence the default and only order threads when one change would invalidate another.
 - **One shared memory.** The brief is the first entry. Any agent posts decisions, findings, gotchas and results with the `program_remember` hub tool; every worker prompt starts with a digest of the pinned entries plus what the other threads learned or shipped. Pin, correct or remove an entry and the next prompt carries it.
 - **Results and artifacts that outlive the threads.** A merged thread records a result entry and a `program.thread_result` row in Reports. The vault keeps a readable note at `01_Projects/Programs/<id>.md`, the Export button writes a portable bundle, and Obsidian and the Notion missions board see the work without Studio.
-- **Work > Programs.** Create with repositories, done checks and autonomy, approve the plan at Watch, pause and resume the goal, and follow threads, pull requests and the ledger on one screen. The hub is now 24 tools. See [docs/PROGRAMS.md](docs/PROGRAMS.md).
+- **Work > Programs.** Create with repositories, done checks and autonomy, approve the plan at Watch, pause and resume the goal, and follow threads, pull requests and the ledger on one screen. The hub is now 23 tools. See [docs/PROGRAMS.md](docs/PROGRAMS.md).
 
 Upgrading from 2.7 or 2.8 migrates the Studio store to schema 16 on first start; the migration only adds the `programs` and `program_memory` tables and a nullable `missions.program_id`.
 
