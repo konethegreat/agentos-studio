@@ -1196,6 +1196,23 @@ export interface HubSkill {
   description: string;
 }
 
+export interface PublicApiEntry {
+  name: string;
+  description: string;
+  auth: string;
+  https: boolean;
+  cors: string;
+  link: string;
+  category: string;
+}
+
+export interface PublicApiCatalog {
+  source_url: string;
+  source_repo: string;
+  fetched_at: number;
+  entries: PublicApiEntry[];
+}
+
 /** Scheduler settings. `ide_wait_minutes`: how long an IDE-only agent has to pick up its mission. */
 export type AutomationStatus = { enabled: boolean; max_concurrent: number; ide_wait_minutes: number };
 export type CatalogRecord = {
@@ -1736,6 +1753,7 @@ export const api = {
   installSkill: (identifier: string) => invoke<string>("install_skill", { identifier }),
   removeSkill: (name: string) => invoke<string>("remove_skill", { name }),
   updateSkills: () => invoke<string>("update_skills"),
+  publicApis: (refresh = false) => invoke<PublicApiCatalog>("public_apis_catalog", { refresh }),
 
   bootSnapshot: () => invoke<BootReport | null>("boot_snapshot"),
   bootRun: () => invoke<BootReport>("boot_run"),

@@ -23,6 +23,7 @@ export type RailView =
   | "constitution"
   | "explorer"
   | "github"
+  | "apis"
   | "artifacts"
   | "control"
   | "updates"

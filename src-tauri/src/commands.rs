@@ -435,11 +435,23 @@ pub async fn clients_list() -> CmdResult<Vec<crate::clients::Client>> {
 #[tauri::command]
 pub async fn client_connect(state: State<'_, AppState>, id: String) -> CmdResult<()> {
     let v = current_vault(&state);
-    blocking(move || {
+    let client = id.clone();
+    let result = blocking(move || {
         let exe = crate::mcp_manager::stage_hub_binary()?;
-        crate::clients::connect(&id, &exe.display().to_string(), &v.root)
+        crate::clients::connect(&client, &exe.display().to_string(), &v.root)
     })
-    .await
+    .await;
+    if let Err(msg) = &result {
+        crate::notices::record_event(
+            &format!("connector.{id}"),
+            "connector_failed",
+            &format!("Could not connect {id}"),
+            msg,
+            "setup",
+            None,
+        );
+    }
+    result
 }
 
 #[tauri::command]
@@ -1393,13 +1405,25 @@ pub async fn capability_propose(
     source: String,
     expected_hash: Option<String>,
 ) -> CmdResult<crate::marketplace::Proposal> {
-    blocking(move || {
+    let src = source.clone();
+    let result = blocking(move || {
         let store = crate::marketplace::Store::live();
         crate::marketplace::with_live_ctx(|ctx| {
             crate::marketplace::propose(&source, expected_hash.as_deref(), &store, ctx)
         })
     })
-    .await
+    .await;
+    if let Err(msg) = &result {
+        crate::notices::record_event(
+            &crate::notices::key_for("capability.propose", &src),
+            "capability_failed",
+            "A capability could not be prepared",
+            msg,
+            "capabilities",
+            None,
+        );
+    }
+    result
 }
 
 #[tauri::command]
@@ -1408,13 +1432,25 @@ pub async fn capability_activate(
     granted: Vec<String>,
     consent_new: bool,
 ) -> CmdResult<crate::marketplace::LockEntry> {
-    blocking(move || {
+    let tok = token.clone();
+    let result = blocking(move || {
         let store = crate::marketplace::Store::live();
         crate::marketplace::with_live_ctx(|ctx| {
             crate::marketplace::activate(&token, &granted, consent_new, &store, ctx)
         })
     })
-    .await
+    .await;
+    if let Err(msg) = &result {
+        crate::notices::record_event(
+            &crate::notices::key_for("capability.activate", &tok),
+            "capability_failed",
+            "A capability could not be activated",
+            msg,
+            "capabilities",
+            None,
+        );
+    }
+    result
 }
 
 #[tauri::command]
@@ -1793,6 +1829,13 @@ pub async fn remove_skill(name: String) -> CmdResult<String> {
 #[tauri::command]
 pub async fn update_skills() -> CmdResult<String> {
     blocking(crate::skills::update_all).await
+}
+
+/// The public-apis catalog: the cached copy, or a fresh fetch from GitHub when asked.
+#[tauri::command]
+pub async fn public_apis_catalog(refresh: Option<bool>) -> CmdResult<crate::public_apis::Catalog> {
+    let refresh = refresh.unwrap_or(false);
+    blocking(move || crate::public_apis::get(refresh, chrono::Utc::now().timestamp())).await
 }
 
 /// Two-way mission sync with the Notion missions board.
@@ -2583,7 +2626,20 @@ pub async fn extension_run(
     req: crate::extension_runtime::RunRequest,
     approved: Option<bool>,
 ) -> CmdResult<crate::extension_runtime::RunRecord> {
-    blocking(move || crate::extension_runtime::run(&req, approved.unwrap_or(false))).await
+    let id = req.id.clone();
+    let result =
+        blocking(move || crate::extension_runtime::run(&req, approved.unwrap_or(false))).await;
+    if let Err(msg) = &result {
+        crate::notices::record_event(
+            &format!("capability.run.{id}"),
+            "capability_failed",
+            &format!("Capability {id} could not run"),
+            msg,
+            "capabilities",
+            None,
+        );
+    }
+    result
 }
 
 #[tauri::command]

@@ -75,8 +75,9 @@ import type { ExploreIntent } from "./views/Explorer";
 const GitHubView = lazy(() => import("./views/GitHubView").then((m) => ({ default: m.GitHubView })));
 const ComputerUse = lazy(() => import("./views/ComputerUse").then((m) => ({ default: m.ComputerUse })));
 const Explorer = lazy(() => import("./views/Explorer").then((m) => ({ default: m.Explorer })));
+const PublicApis = lazy(() => import("./views/PublicApis").then((m) => ({ default: m.PublicApis })));
 
-const VIEWS = ["today", "chat", "goals", "programs", "reports", "autonomy", "projects", "prompts", "skills", "capabilities", "memory", "context", "help", "explorer", "github", "artifacts", "mission", "control", "fleet", "agents", "timeline", "computer", "constitution", "updates", "safety", "setup", "diagnostics"] as const;
+const VIEWS = ["today", "chat", "goals", "programs", "reports", "autonomy", "projects", "prompts", "skills", "capabilities", "memory", "context", "help", "explorer", "github", "apis", "artifacts", "mission", "control", "fleet", "agents", "timeline", "computer", "constitution", "updates", "safety", "setup", "diagnostics"] as const;
 type View = (typeof VIEWS)[number];
 const isView = (v: string): v is View => (VIEWS as readonly string[]).includes(v);
 
@@ -131,6 +132,7 @@ const GROUPS: RailGroup[] = [
     tabs: [
       { id: "explorer", label: "Explorer", hint: "Browse a repository or an agent's worktree: files, code, search and the working changes, read only, with Ask in Chat and Open in VS Code" },
       { id: "github", label: "GitHub", hint: "Pull requests, issues, Actions, branches and commits through gh" },
+      { id: "apis", label: "Public APIs", hint: "The curated public-apis catalog, cached here and searchable by agents through the hub" },
       { id: "artifacts", label: "Artifacts", hint: "Small web apps built here: edit HTML, CSS and JS, preview over loopback, install as their own window, and publish to GitHub Pages" },
       { id: "prompts", label: "Prompts", hint: "Saved prompts that know their project: draft from the repo, check, sharpen, and hand work to another agent or app" },
     ],
@@ -583,6 +585,7 @@ function Studio() {
             {view === "computer" && <ComputerUse />}
             {view === "projects" && <Projects onOpenSession={openSessionInChat} onNewSession={newSessionInProject} />}
             {view === "skills" && <Skills onUseSkill={useSkillInChat} />}
+            {view === "apis" && <PublicApis />}
             {view === "capabilities" && <Capabilities />}
             {view === "memory" && <Memory />}
             {view === "context" && <ContextLedger />}

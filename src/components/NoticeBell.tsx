@@ -11,6 +11,9 @@ const ICON: Record<string, ReactNode> = {
   mission_failed: <CircleX className="size-4 text-red-300" />,
   review: <Eye className="size-4 text-sky-300" />,
   connection: <CircleAlert className="size-4 text-red-300" />,
+  denied: <CircleAlert className="size-4 text-amber-300" />,
+  connector_failed: <CircleX className="size-4 text-red-300" />,
+  capability_failed: <CircleX className="size-4 text-red-300" />,
 };
 
 function ago(at: number): string {
@@ -140,10 +143,10 @@ export function NoticeBell({ onGo }: { onGo: (view: string, notice: Notice) => v
         ref={bell}
         type="button"
         onClick={() => setOpen((value) => !value)}
-        aria-label={loadError ? "Notifications, unable to refresh" : unread ? `Notifications, ${unread} unread` : "Notifications"}
+        aria-label={loadError ? "Needs attention, unable to refresh" : unread ? `Needs attention, ${unread} unread` : "Needs attention"}
         aria-controls={panelId}
         aria-expanded={open}
-        title={loadError ? "Could not refresh notifications" : unread ? `${unread} unread notification${unread === 1 ? "" : "s"}` : "Notifications"}
+        title={loadError ? "Could not refresh attention items" : unread ? `${unread} item${unread === 1 ? "" : "s"} need you` : "Needs attention"}
         className={`relative inline-flex h-8 w-8 items-center justify-center rounded-lg ring-1 transition-colors ${
           open ? "bg-white/[0.06] text-slate-100 ring-line" : "text-slate-300 ring-line hover:bg-white/[0.04]"
         }`}
@@ -156,9 +159,9 @@ export function NoticeBell({ onGo }: { onGo: (view: string, notice: Notice) => v
         )}
       </button>
       {open && (
-        <section id={panelId} aria-label="Notifications" className="absolute right-0 top-10 z-50 w-96 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-line bg-panel shadow-2xl">
+        <section id={panelId} aria-label="Needs attention" className="absolute right-0 top-10 z-50 w-96 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-line bg-panel shadow-2xl">
           <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-2.5">
-            <h2 ref={heading} tabIndex={-1} className="text-sm font-semibold text-slate-100">Notifications</h2>
+            <h2 ref={heading} tabIndex={-1} className="text-sm font-semibold text-slate-100">Needs attention</h2>
             {unread > 0 && (
               <button ref={readButton} type="button" onClick={() => void markRead()} aria-disabled={markingRead || loadError} className="rounded-md px-2 py-1 text-label text-emerald-300 hover:bg-white/[0.05] aria-disabled:opacity-50">
                 {markingRead ? "Marking read" : "Mark all read"}
@@ -167,7 +170,7 @@ export function NoticeBell({ onGo }: { onGo: (view: string, notice: Notice) => v
           </div>
           {loadError && (
             <div role="alert" className="border-b border-line px-4 py-3 text-label text-amber-300">
-              <p>Could not load notifications.{items !== null && " Showing the last loaded list."}</p>
+              <p>Could not load attention items.{items !== null && " Showing the last loaded list."}</p>
               <button ref={loadRetry} type="button" onClick={() => setReload((value) => value + 1)} className="mt-1 rounded px-1 underline">Retry</button>
             </div>
           )}
@@ -176,7 +179,7 @@ export function NoticeBell({ onGo }: { onGo: (view: string, notice: Notice) => v
             {items === null ? (
               !loadError && <p role="status" className="px-4 py-8 text-center text-small text-muted">Loading notifications</p>
             ) : items.length === 0 ? (
-              !loadError && <p className="px-4 py-8 text-center text-small text-muted">Nothing needs you. Questions, finished goals and blocked missions appear here.</p>
+              !loadError && <p className="px-4 py-8 text-center text-small text-muted">Nothing needs you. Questions, finished goals, blocked missions, refused tool calls and failed connectors appear here.</p>
             ) : (
               items.map((notice) => (
                 <button
