@@ -414,6 +414,75 @@ pub fn releases_changelog(list: &[Release], current: &str) -> Changelog {
     }
 }
 
+// ---------------------------------------------------------------- studio feed
+
+/// The updater feed CI publishes with every release. It is served from github.com, not
+/// api.github.com, so reading the newest version never spends the anonymous API quota that
+/// the release list and the changelog do.
+pub const STUDIO_FEED: &str =
+    "https://github.com/konethegreat/agentos-studio/releases/latest/download/latest.json";
+
+/// The `version` field of a `latest.json` updater feed. Pure.
+pub fn feed_version(text: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Feed {
+        version: String,
+    }
+    let v: Feed = serde_json::from_str(text).ok()?;
+    let version = v.version.trim().trim_start_matches('v').to_string();
+    parse_version(&version).map(|_| version)
+}
+
+/// `(file name, lowercase sha256)` for the first `SHA256SUMS` line whose name ends with
+/// `suffix`. Lines are `<hash>  <name>`; a leading `*` marks binary mode. Pure.
+pub fn sums_find(text: &str, suffix: &str) -> Option<(String, String)> {
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((hash, name)) = line.split_once(char::is_whitespace) else {
+            continue;
+        };
+        let name = name.trim().trim_start_matches('*');
+        if name.ends_with(suffix) && hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit())
+        {
+            return Some((name.to_string(), hash.to_lowercase()));
+        }
+    }
+    None
+}
+
+/// The installer file ending for this platform, matching the names CI publishes.
+fn studio_asset_suffix() -> &'static str {
+    if cfg!(windows) {
+        "-setup.exe"
+    } else if cfg!(target_os = "macos") {
+        if cfg!(target_arch = "aarch64") {
+            "aarch64.dmg"
+        } else {
+            "x64.dmg"
+        }
+    } else {
+        ".AppImage"
+    }
+}
+
+/// The checksum file CI publishes for this platform.
+fn studio_sums_file() -> &'static str {
+    if cfg!(windows) {
+        "SHA256SUMS-windows-x64.txt"
+    } else if cfg!(target_os = "macos") {
+        if cfg!(target_arch = "aarch64") {
+            "SHA256SUMS-macos-arm64.txt"
+        } else {
+            "SHA256SUMS-macos-x64.txt"
+        }
+    } else {
+        "SHA256SUMS-linux-x64.txt"
+    }
+}
+
 // ---------------------------------------------------------------- status
 
 /// One item inside a product, such as a single Hermes plugin, with its own version and note.
@@ -888,7 +957,32 @@ pub fn check_studio() -> ProductUpdate {
                 p.detail = "Up to date".into();
             }
         }
-        Err(e) => p.detail = format!("Could not reach GitHub: {e:#}"),
+        Err(api_error) => {
+            let from_feed = http_text(STUDIO_FEED)
+                .map_err(|e| anyhow!("{e:#}"))
+                .and_then(|t| {
+                    feed_version(&t).ok_or_else(|| anyhow!("the updater feed has no version"))
+                });
+            match from_feed {
+                Ok(newest) => {
+                    p.latest = Some(newest.clone());
+                    if newer(&newest, &cur) {
+                        p.state = "available".into();
+                        p.detail = format!(
+                            "{cur} -> {newest} (from the release feed; the GitHub API was unavailable: {api_error:#})"
+                        );
+                    } else {
+                        p.state = "up_to_date".into();
+                        p.detail = "Up to date (checked the release feed; the GitHub API was unavailable)".into();
+                    }
+                }
+                Err(feed_error) => {
+                    p.detail = format!(
+                        "Could not reach GitHub: {api_error:#}; the release feed also failed: {feed_error:#}"
+                    )
+                }
+            }
+        }
     }
     p
 }
@@ -1238,9 +1332,53 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Download the Studio installer for `version`, verify it, store it in `dir` and open it.
+/// Download the Studio installer for `version`, verify it, and store it in `dir`. The GitHub
+/// API supplies the asset and its digest; when the API is unreachable (an exhausted anonymous
+/// quota returns 403) the published checksum file on github.com verifies the same download, so
+/// an update never depends on the API quota alone.
 fn install_studio_release(pg: &Progress, version: &str, dir: &Path) -> Result<PathBuf> {
     let tag = format!("v{}", version.trim_start_matches('v'));
+    match install_studio_from_api(pg, &tag, dir) {
+        Ok(path) => Ok(path),
+        Err(api_error) => {
+            pg.emit(
+                "step",
+                format!(
+                    "GitHub API unavailable ({api_error:#}); verifying {} from the release checksums",
+                    studio_sums_file()
+                ),
+            );
+            install_studio_from_sums(pg, &tag, dir)
+        }
+    }
+}
+
+fn install_studio_from_sums(pg: &Progress, tag: &str, dir: &Path) -> Result<PathBuf> {
+    let base = format!("https://github.com/{STUDIO_REPO}/releases/download/{tag}");
+    let sums = http_text(&format!("{base}/{}", studio_sums_file()))
+        .with_context(|| format!("reading {} for {tag}", studio_sums_file()))?;
+    let (name, want) = sums_find(&sums, studio_asset_suffix()).ok_or_else(|| {
+        anyhow!(
+            "{tag} has no {} entry in {}",
+            studio_asset_suffix(),
+            studio_sums_file()
+        )
+    })?;
+    pg.emit("step", format!("Downloading {name}"));
+    let bytes = http_bytes(&format!("{base}/{name}"))?;
+    let got = sha256_hex(&bytes);
+    if !want.eq_ignore_ascii_case(&got) {
+        bail!("Checksum mismatch for {name}: expected {want}, got {got}. Nothing was installed.");
+    }
+    pg.emit("ok", format!("SHA-256 verified: {got} ({name})"));
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join(&name);
+    std::fs::write(&path, &bytes)?;
+    pg.emit("step", format!("Saved {}", path.display()));
+    Ok(path)
+}
+
+fn install_studio_from_api(pg: &Progress, tag: &str, dir: &Path) -> Result<PathBuf> {
     let text = github_text(&format!(
         "https://api.github.com/repos/{STUDIO_REPO}/releases/tags/{tag}"
     ))?;
@@ -1401,10 +1539,17 @@ fn start_apply(app: AppHandle, product: &str) -> Result<(String, std::thread::Jo
         _ => check_studio(),
     };
     if status.state != "available" {
+        if status.state == "up_to_date" {
+            bail!(
+                "{} is already up to date ({})",
+                status.label,
+                status.current.unwrap_or_default()
+            );
+        }
         bail!(
-            "{} is already up to date ({})",
+            "Could not confirm the latest {} version: {}. Nothing was changed.",
             status.label,
-            status.current.unwrap_or_default()
+            status.detail
         );
     }
     if !status.can_update {
@@ -1847,6 +1992,29 @@ mod tests {
             sha256_hex(b"abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    #[test]
+    fn reads_the_updater_feed_and_release_checksums() {
+        let feed = r#"{"version":"2.10.0","platforms":{"windows-x86_64-nsis":{"url":"https://api.github.com/repos/x/releases/assets/1"}}}"#;
+        assert_eq!(feed_version(feed).as_deref(), Some("2.10.0"));
+        assert_eq!(
+            feed_version(r#"{"version":"v2.9.1"}"#).as_deref(),
+            Some("2.9.1")
+        );
+        assert!(feed_version("not json").is_none());
+        assert!(feed_version(r#"{"version":"not-a-version"}"#).is_none());
+        let sums = "# generated by CI\n\
+b49b8f4d1316fc78ab347253eee08dc392a808acc39a2c079af381125a232ace  AgentOS.Studio_2.10.0_x64_en-US.msi\n\
+70a20a215739d87f21f1cc838271a96cf1d9637bfb443e68dcc534f27f4dda99 *AgentOS.Studio_2.10.0_x64-setup.exe\n";
+        let (name, hash) = sums_find(sums, "-setup.exe").unwrap();
+        assert_eq!(name, "AgentOS.Studio_2.10.0_x64-setup.exe");
+        assert_eq!(
+            hash,
+            "70a20a215739d87f21f1cc838271a96cf1d9637bfb443e68dcc534f27f4dda99"
+        );
+        assert!(sums_find(sums, "-setup.exe.sig").is_none());
+        assert!(sums_find("\n\n", ".AppImage").is_none());
     }
 
     #[test]

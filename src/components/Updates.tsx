@@ -86,9 +86,10 @@ export function UpdatesProvider({ children }: { children: ReactNode }) {
       }
     });
     void studio.updates.policy().then(setPolicyState).catch(() => undefined);
-    // A window that has been in the background hears about a release as soon as it is looked at.
+    // A window that has been in the background hears about a release soon after it is looked at,
+    // but a focus cannot spend the anonymous GitHub quota more than once every 10 minutes.
     const focus = () => {
-      if (checkingRef.current || Date.now() - lastCheck.current < 60_000) return;
+      if (checkingRef.current || Date.now() - lastCheck.current < 10 * 60_000) return;
       void checkRef.current();
     };
     window.addEventListener("focus", focus);
