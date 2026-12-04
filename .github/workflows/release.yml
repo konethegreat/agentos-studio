@@ -120,3 +120,72 @@ jobs:
               done
           cat "$out"
           gh release upload "$RELEASE_TAG" "$out" --clobber
+
+  # Each build job clobbers latest.json with its own entries, so two jobs that read
+  # before the other's upload lands can drop a platform. v2.10.2 shipped without the
+  # windows keys that way. This job runs after every platform finished and writes the
+  # union, then proves the public feed serves it.
+  feed:
+    name: Combined updater feed
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Assemble latest.json from every platform
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          gh api "repos/$REPO/releases/tags/$TAG" > "$work/release.json"
+          curl -sfL "https://github.com/$REPO/releases/download/$TAG/latest.json" \
+            -o "$work/existing.json" || rm -f "$work/existing.json"
+          node scripts/merge-updater-feed.mjs \
+            --release "$work/release.json" \
+            --existing "$work/existing.json" \
+            --out "$work/latest.json" \
+            --tag "$TAG"
+          gh release upload "$TAG" "$work/latest.json" --clobber
+
+      - name: Prove the public feed serves this version for every platform
+        shell: bash
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          expect="${TAG#v}"
+          ok=""
+          # github.com caches the release asset redirect for several minutes, so poll
+          # for up to ten minutes before failing the release.
+          for i in $(seq 1 40); do
+            body=$(curl -sfL "https://github.com/$REPO/releases/download/$TAG/latest.json?check=$i$RANDOM" || true)
+            if [ -n "$body" ] && printf '%s' "$body" | EXPECT="$expect" node -e '
+              let s = "";
+              process.stdin.on("data", (d) => (s += d)).on("end", () => {
+                const feed = JSON.parse(s);
+                if (feed.version !== process.env.EXPECT) {
+                  console.error(`feed serves ${feed.version}, expected ${process.env.EXPECT}`);
+                  process.exit(1);
+                }
+                const need = ["windows-x86_64", "windows-x86_64-nsis", "darwin-x86_64", "darwin-aarch64", "linux-x86_64"];
+                for (const key of need) {
+                  if (!feed.platforms[key]) {
+                    console.error(`feed is missing ${key}`);
+                    process.exit(1);
+                  }
+                }
+                console.log(`feed serves ${feed.version} with ${Object.keys(feed.platforms).length} platform keys`);
+              });
+            '; then ok=1; break; fi
+            sleep 15
+          done
+          [ -n "$ok" ] || { echo "the public feed never served ${expect} with all platforms"; exit 1; }
