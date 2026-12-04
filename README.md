@@ -37,6 +37,15 @@ Wiring a multi-agent setup by hand means hours of `PATH` fixes, CLI installs, OA
 - **Public APIs catalog.** The public-apis list (about 2,700 APIs across 50 categories) is fetched once from GitHub, cached on disk and searchable in Code > Public APIs and by agents through the `search_public_apis` hub tool: filter by category, auth and HTTPS, then copy a ready prompt for any entry. [docs/PUBLIC-APIS.md](docs/PUBLIC-APIS.md).
 - **Agent Bus, fleet manager and constitution studio.** The live queue board over your vault with mission search, status filters and a waiting line that names the reason a mission has not started, rule sync for every local repository, and one-click broadcast of your agent constitution, all from v0.1.
 
+## What is new in 2.10.1
+
+Updates that work when GitHub's anonymous API quota is spent.
+
+- **Update check fallback.** When the GitHub API refuses a Studio check (an exhausted anonymous quota returns 403), the published updater feed on github.com supplies the newest version, so the card shows the update instead of "Could not check".
+- **Installer verification fallback.** If the API cannot supply the asset digest, the installer is downloaded from the release tag and verified against the published `SHA256SUMS` file, which ships beside every release.
+- **Honest apply errors.** Pressing Update when the version cannot be confirmed now says "Could not confirm the latest AgentOS Studio version: ... Nothing was changed." It no longer claims the app is already up to date.
+- **Quota-friendly focus checks.** A window that regains focus checks at most once every 10 minutes; checks at start and every 3 hours are unchanged.
+
 ## What is new in 2.10.0
 
 Attention, a working API catalog, and a skills storefront.
