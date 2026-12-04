@@ -1000,16 +1000,18 @@ mod tests {
     #[test]
     fn audit_rows_redact_credentials_before_truncation() {
         let c = store::test_conn();
+        // Built at runtime so secret scanners do not read this fixture as a real credential.
+        let token = ["ghp", "notareal", "token0123456789"].join("_");
         audit_in(
             &c,
             "update.apply",
             "AgentOS.Studio_2.10.1_x64-setup.exe",
-            "downloaded with Authorization: Bearer ghp_abcdefghijklmnopqrstuvwx",
+            &format!("downloaded with Authorization: Bearer {token}"),
             "ok",
         )
         .unwrap();
         let log = list_audit_in(&c, 1, None).unwrap();
-        assert!(!log[0].detail.contains("ghp_abcdefghijklmnopqrstuvwx"));
+        assert!(!log[0].detail.contains(&token));
         assert!(log[0].detail.contains("[redacted:"), "{}", log[0].detail);
         assert_eq!(log[0].target, "AgentOS.Studio_2.10.1_x64-setup.exe");
 
