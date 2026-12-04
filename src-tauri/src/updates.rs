@@ -23,7 +23,10 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine as _;
+use minisign_verify::{PublicKey, Signature};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -35,6 +38,11 @@ pub const EV_UPDATES: &str = "agentos://updates";
 pub const EV_UPDATE_PROGRESS: &str = "agentos://update-progress";
 
 pub const STUDIO_REPO: &str = "konethegreat/agentos-studio";
+
+/// The updater's minisign public key, base64 of the key text, exactly as
+/// `plugins.updater.pubkey` in tauri.conf.json. A test keeps the two equal, so the manual install
+/// path trusts the same key the updater plugin trusts.
+const STUDIO_SIGNING_KEY_B64: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEMyNjhDODQ2MDgyQjM0NDYKUldSR05Dc0lSc2hvd25UL1pGaFd3SVh3QWZ1Q2JxczV3MVd1NllqU0xSellmaHFQdVF3MlhwZlMK";
 pub const HERMES_REPO: &str = "NousResearch/hermes-agent";
 pub const ANTIGRAVITY_REPO: &str = "google-antigravity/antigravity-cli";
 const CLAUDE_NPM: &str = "https://registry.npmjs.org/@anthropic-ai/claude-code/latest";
@@ -1332,10 +1340,13 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Download the Studio installer for `version`, verify it, and store it in `dir`. The GitHub
-/// API supplies the asset and its digest; when the API is unreachable (an exhausted anonymous
-/// quota returns 403) the published checksum file on github.com verifies the same download, so
-/// an update never depends on the API quota alone.
+/// Download the Studio installer for `version`, verify its SHA-256 against the published digest
+/// or checksum file, verify its minisign signature against the embedded updater key, and store it
+/// in `dir`. The GitHub API supplies the asset and its digest; when the API is unreachable (an
+/// exhausted anonymous quota returns 403) the published checksum file on github.com verifies the
+/// same download, so an update never depends on the API quota alone. The signature check is what
+/// makes the path independent of the account that serves the bytes: only a release signed with the
+/// Studio key can be installed.
 fn install_studio_release(pg: &Progress, version: &str, dir: &Path) -> Result<PathBuf> {
     let tag = format!("v{}", version.trim_start_matches('v'));
     match install_studio_from_api(pg, &tag, dir) {
@@ -1351,6 +1362,93 @@ fn install_studio_release(pg: &Progress, version: &str, dir: &Path) -> Result<Pa
             install_studio_from_sums(pg, &tag, dir)
         }
     }
+}
+
+fn b64_text(value: &str, what: &str) -> Result<String> {
+    let bytes = BASE64
+        .decode(value.trim())
+        .with_context(|| format!("decoding {what}"))?;
+    String::from_utf8(bytes).with_context(|| format!("{what} is not UTF-8 text"))
+}
+
+/// Verify an installer download against a minisign public key. The signature published next to
+/// the installer is base64 of the minisign signature text, the same encoding the updater plugin
+/// verifies from the signed feed. When the signed trusted comment names a version, it must match
+/// the release being installed, so a valid signature for an older build cannot be passed off as a
+/// newer one.
+fn check_installer_signature_with_key(
+    key_b64: &str,
+    name: &str,
+    version: &str,
+    bytes: &[u8],
+    signature_b64: &str,
+) -> Result<()> {
+    let key_text = b64_text(key_b64, "the Studio signing key")?;
+    let key = PublicKey::decode(&key_text)
+        .map_err(|e| anyhow!("the embedded Studio signing key is invalid: {e}"))?;
+    let sig_text = b64_text(signature_b64, &format!("the signature for {name}"))?;
+    let signature = Signature::decode(&sig_text)
+        .map_err(|e| anyhow!("the signature published for {name} is invalid: {e}"))?;
+    key.verify(bytes, &signature, true)
+        .map_err(|e| anyhow!("Signature check failed for {name}: {e}. Nothing was installed."))?;
+    if let Some(signed) = signature
+        .trusted_comment()
+        .split('\t')
+        .find_map(|field| field.strip_prefix("version:"))
+    {
+        if !version_matches(signed, version) {
+            bail!(
+                "The signature published for {name} is for version {signed}, not {version}. Nothing was installed."
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Compare a version from the signed trusted comment with the release being installed, treating
+/// `2.1.0` and `v2.1.0` as the same release. Pure.
+fn version_matches(signed: &str, version: &str) -> bool {
+    let norm = |v: &str| v.trim().trim_start_matches('v').to_string();
+    norm(signed) == norm(version)
+}
+
+fn check_installer_signature(
+    name: &str,
+    version: &str,
+    bytes: &[u8],
+    signature_b64: &str,
+) -> Result<()> {
+    check_installer_signature_with_key(STUDIO_SIGNING_KEY_B64, name, version, bytes, signature_b64)
+}
+
+fn verify_studio_installer(
+    pg: &Progress,
+    name: &str,
+    version: &str,
+    bytes: &[u8],
+    signature_b64: &str,
+) -> Result<()> {
+    check_installer_signature(name, version, bytes, signature_b64)?;
+    pg.emit(
+        "ok",
+        format!("Signature verified against the embedded Studio key ({name})"),
+    );
+    Ok(())
+}
+
+/// A release asset name becomes a file name in the download folder, so refuse anything that could
+/// climb out of it.
+fn safe_asset_name(name: &str) -> Result<()> {
+    ensure!(!name.trim().is_empty(), "the release asset has no name");
+    ensure!(
+        !name.contains('/')
+            && !name.contains('\\')
+            && !name.contains(':')
+            && !name.contains("..")
+            && !name.chars().any(char::is_control),
+        "refusing an unsafe release asset name: {name}"
+    );
+    Ok(())
 }
 
 fn install_studio_from_sums(pg: &Progress, tag: &str, dir: &Path) -> Result<PathBuf> {
@@ -1371,6 +1469,13 @@ fn install_studio_from_sums(pg: &Progress, tag: &str, dir: &Path) -> Result<Path
         bail!("Checksum mismatch for {name}: expected {want}, got {got}. Nothing was installed.");
     }
     pg.emit("ok", format!("SHA-256 verified: {got} ({name})"));
+    safe_asset_name(&name)?;
+    let signature = http_text(&format!("{base}/{name}.sig")).map_err(|e| {
+        anyhow!(
+            "Could not read the signature for {name} in release {tag} ({e:#}). Refusing to run an unverified installer."
+        )
+    })?;
+    verify_studio_installer(pg, &name, tag.trim_start_matches('v'), &bytes, &signature)?;
     std::fs::create_dir_all(dir)?;
     let path = dir.join(&name);
     std::fs::write(&path, &bytes)?;
@@ -1412,6 +1517,20 @@ fn install_studio_from_api(pg: &Progress, tag: &str, dir: &Path) -> Result<PathB
             asset.name
         ),
     }
+    safe_asset_name(&asset.name)?;
+    let signature = http_text(&format!("{}.sig", asset.browser_download_url)).map_err(|e| {
+        anyhow!(
+            "Could not read the signature for {} in release {tag} ({e:#}). Refusing to run an unverified installer.",
+            asset.name
+        )
+    })?;
+    verify_studio_installer(
+        pg,
+        &asset.name,
+        tag.trim_start_matches('v'),
+        &bytes,
+        &signature,
+    )?;
     std::fs::create_dir_all(dir)?;
     let path = dir.join(&asset.name);
     std::fs::write(&path, &bytes)?;
@@ -2034,6 +2153,73 @@ b49b8f4d1316fc78ab347253eee08dc392a808acc39a2c079af381125a232ace  AgentOS.Studio
                 args.is_empty(),
                 "other platforms run the installer as shipped: {args:?}"
             );
+        }
+    }
+
+    #[test]
+    fn embedded_signing_key_matches_the_updater_config() {
+        let conf: Value = serde_json::from_str(include_str!("../tauri.conf.json"))
+            .expect("tauri.conf.json is not valid JSON");
+        let key = conf["plugins"]["updater"]["pubkey"]
+            .as_str()
+            .expect("no updater pubkey in tauri.conf.json");
+        assert_eq!(
+            key, STUDIO_SIGNING_KEY_B64,
+            "the manual install path must trust the same key the updater plugin does"
+        );
+    }
+
+    #[test]
+    fn installer_signature_check_accepts_the_minisign_vector_and_refuses_tampering() {
+        // The public minisign test vector from minisign-verify, also used by tauri-plugin-updater.
+        const KEY_TEXT: &str = "untrusted comment: minisign public key E7620F1842B4E81F\nRWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
+        const SIG_TEXT: &str = "untrusted comment: signature from minisign secret key\nRUQf6LRCGA9i559r3g7V1qNyJDApGip8MfqcadIgT9CuhV3EMhHoN1mGTkUidF/z7SrlQgXdy8ofjb7bNJJylDOocrCo8KLzZwo=\ntrusted comment: timestamp:1633700835\tfile:test\tprehashed\nwLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJAgAooBQ==";
+        let key = BASE64.encode(KEY_TEXT);
+        let sig = BASE64.encode(SIG_TEXT);
+
+        check_installer_signature_with_key(&key, "test", "2.10.1", b"test", &sig)
+            .expect("a valid signature must verify");
+
+        let err = check_installer_signature_with_key(&key, "test", "2.10.1", b"tampered", &sig)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("Signature check failed"), "{err}");
+        assert!(err.contains("Nothing was installed"), "{err}");
+
+        let err = check_installer_signature_with_key(&key, "test", "2.10.1", b"test", "%%%")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("decoding the signature for test"), "{err}");
+    }
+
+    #[test]
+    fn installer_signature_check_binds_the_signed_version_when_present() {
+        assert!(version_matches("2.10.1", "2.10.1"));
+        assert!(version_matches("v2.10.1", "2.10.1"));
+        assert!(version_matches(" 2.10.1 ", "v2.10.1"));
+        assert!(!version_matches("2.10.0", "2.10.1"));
+        assert!(!version_matches("", "2.10.1"));
+    }
+
+    #[test]
+    fn unsafe_release_asset_names_are_refused() {
+        for name in [
+            "",
+            " ",
+            "../evil.exe",
+            "..\\evil.exe",
+            "sub/evil.exe",
+            "C:evil.exe",
+            "bad\nname.exe",
+        ] {
+            assert!(safe_asset_name(name).is_err(), "{name:?} was accepted");
+        }
+        for name in [
+            "AgentOS.Studio_2.10.1_x64-setup.exe",
+            "app.AppImage",
+            "x.dmg",
+        ] {
+            assert!(safe_asset_name(name).is_ok(), "{name:?} was refused");
         }
     }
 }
