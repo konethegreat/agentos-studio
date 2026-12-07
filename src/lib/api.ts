@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type AgentName = "hermes" | "claude-code" | "qoder" | "antigravity" | "human";
-export type TaskState = "pending" | "in_progress" | "completed";
+export type TaskState = "pending" | "in_progress" | "completed" | "cancelled";
 
 export interface Task {
   id: string;
@@ -18,6 +18,8 @@ export interface Task {
   claimed_at: string | null;
   completed_by: string | null;
   completed_at: string | null;
+  cancelled_by: string | null;
+  cancelled_at: string | null;
   context_files: string[];
   path: string;
   body: string;
@@ -27,6 +29,7 @@ export interface Board {
   pending: Task[];
   in_progress: Task[];
   completed: Task[];
+  cancelled: Task[];
 }
 
 export interface WorkerInfo {

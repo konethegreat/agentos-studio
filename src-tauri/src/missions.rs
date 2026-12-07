@@ -581,6 +581,7 @@ pub fn dispatch(id: &str, task_id: &str) -> Result<Mission> {
 /// name the old pull request when there was one. Spend and budget stay: the money was spent.
 pub fn reopen(id: &str, note: &str) -> Result<Mission> {
     let c = store::open()?;
+    let old = get(id)?.ok_or_else(|| anyhow::anyhow!("no mission '{id}'"))?;
     set_status(&c, id, &["failed"], "queued")?;
     c.execute(
         "UPDATE missions SET review_note = ?1, updated_at = ?2, task_id = NULL, reviewer = NULL,
@@ -588,6 +589,13 @@ pub fn reopen(id: &str, note: &str) -> Result<Mission> {
          WHERE id = ?3",
         params![note.trim(), now(), id],
     )?;
+    // The next attempt gets a new task; the old one must not stay open. A task the worker already
+    // completed is left as delivered.
+    close_bus_task(
+        &old,
+        crate::vault::Close::Cancelled,
+        &format!("mission reopened for a new attempt: {}", note.trim()),
+    );
     get(id)?.ok_or_else(|| anyhow::anyhow!("no mission '{id}'"))
 }
 
@@ -605,7 +613,14 @@ pub fn stop(id: &str, reason: &str) -> Result<Mission> {
         "UPDATE missions SET review_note = ?1, updated_at = ?2 WHERE id = ?3",
         params![reason.trim(), now(), id],
     )?;
-    get(id)?.ok_or_else(|| anyhow::anyhow!("no mission '{id}'"))
+    let m = get(id)?.ok_or_else(|| anyhow::anyhow!("no mission '{id}'"))?;
+    let why = if reason.trim().is_empty() {
+        "mission stopped".to_string()
+    } else {
+        format!("mission stopped: {}", reason.trim())
+    };
+    close_bus_task(&m, crate::vault::Close::Cancelled, &why);
+    Ok(m)
 }
 
 /// Hand a running mission to another agent (an IDE agent that never picked it up). The reason
@@ -813,6 +828,17 @@ pub fn review(id: &str, reviewer: &str, verdict: &str, note: &str) -> Result<Mis
         other => bail!("verdict must be approve or reject, got '{other}'"),
     }
     let judged = get(id)?.ok_or_else(|| anyhow::anyhow!("no mission '{id}'"))?;
+    // The review ends this attempt: approved work is delivered, rejected work is replaced by a
+    // new attempt, so neither leaves its bus task open. A task already completed stays as is.
+    if verdict == "approve" {
+        close_bus_task(&judged, crate::vault::Close::Completed, "mission approved");
+    } else {
+        close_bus_task(
+            &judged,
+            crate::vault::Close::Cancelled,
+            &format!("mission rejected: {}", note.trim()),
+        );
+    }
     // A finished mission teaches the vault without a human step. The turn takes minutes, so it
     // runs in the background; the `learning.done` key keeps a retry from writing twice. Skipped
     // under unit tests, where a thread would escape the thread-local store and index overrides.
@@ -852,7 +878,14 @@ pub fn cancel(id: &str, reason: &str) -> Result<Mission> {
         "UPDATE missions SET review_note = ?1, updated_at = ?2 WHERE id = ?3",
         params![reason.trim(), now(), id],
     )?;
-    get(id)?.ok_or_else(|| anyhow::anyhow!("no mission '{id}'"))
+    let m = get(id)?.ok_or_else(|| anyhow::anyhow!("no mission '{id}'"))?;
+    let why = if reason.trim().is_empty() {
+        "mission cancelled".to_string()
+    } else {
+        format!("mission cancelled: {}", reason.trim())
+    };
+    close_bus_task(&m, crate::vault::Close::Cancelled, &why);
+    Ok(m)
 }
 
 /// Pause a running mission without cancelling it: the worker stops and the worktree stays.
@@ -868,7 +901,13 @@ pub fn pause(id: &str, reason: &str) -> Result<Mission> {
         "UPDATE missions SET review_note = ?1, updated_at = ?2 WHERE id = ?3",
         params![note, now(), id],
     )?;
-    get(id)?.ok_or_else(|| anyhow::anyhow!("no mission '{id}'"))
+    let m = get(id)?.ok_or_else(|| anyhow::anyhow!("no mission '{id}'"))?;
+    close_bus_task(
+        &m,
+        crate::vault::Close::Cancelled,
+        &format!("mission paused: {note}"),
+    );
+    Ok(m)
 }
 
 /// Resume a paused mission back to `running` (kanban) or `queued` (bus).
@@ -885,6 +924,25 @@ pub fn resume(id: &str, to_status: &str) -> Result<Mission> {
     get(id)?.ok_or_else(|| anyhow::anyhow!("no mission '{id}'"))
 }
 
+/// Ending a mission ends its bus task too, so no agent is offered work that is already over.
+/// Hermes tasks live on its own kanban board, and a test process has no live vault set, so both
+/// are skipped. A task file that is already gone is not an error worth reporting.
+fn close_bus_task(m: &Mission, outcome: crate::vault::Close, reason: &str) {
+    let Some(task) = m.task_id.as_deref().filter(|t| !t.starts_with("kanban:")) else {
+        return;
+    };
+    let Some(root) = crate::vault::live_root() else {
+        return;
+    };
+    let v = crate::vault::Vault::new(root);
+    if let Err(e) = v.close_task(task, "agentos-studio", outcome, reason) {
+        let msg = format!("{e:#}");
+        if !msg.contains("not found") {
+            eprintln!("{}: could not close bus task {task}: {msg}", m.id);
+        }
+    }
+}
+
 /// Blocked and failed are the two states a human has to resolve.
 pub fn block(id: &str, reason: &str, failed: bool) -> Result<Mission> {
     let c = store::open()?;
@@ -895,6 +953,7 @@ pub fn block(id: &str, reason: &str, failed: bool) -> Result<Mission> {
         params![reason.trim(), now(), id],
     )?;
     let m = get(id)?.ok_or_else(|| anyhow::anyhow!("no mission '{id}'"))?;
+    close_bus_task(&m, crate::vault::Close::Cancelled, reason);
     let _ = crate::reports::record_here(
         "mission.blocked",
         &m.repo,

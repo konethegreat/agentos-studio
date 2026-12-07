@@ -1,4 +1,4 @@
-import { CheckCircle2, CircleDashed, Inbox, LoaderCircle, Search } from "lucide-react";
+import { CheckCircle2, CircleDashed, Inbox, LoaderCircle, Search, XCircle } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type { Board, Task, WorkerInfo } from "../lib/api";
 import { TaskCard } from "../components/TaskCard";
@@ -14,6 +14,7 @@ export function MissionControl({ board, workers, onOpen }: { board: Board | null
     { key: "pending", title: "Pending", icon: <CircleDashed className="size-4" />, accent: "text-slate-300", empty: "Dispatch a mission or let an agent call delegate_task." },
     { key: "in_progress", title: "In Progress", icon: <LoaderCircle className="size-4" />, accent: "text-sky-300", empty: "Claimed tasks appear here the moment any agent picks one up." },
     { key: "completed", title: "Completed", icon: <CheckCircle2 className="size-4" />, accent: "text-emerald-300", empty: "Finished work with completion summaries." },
+    { key: "cancelled", title: "Cancelled", icon: <XCircle className="size-4" />, accent: "text-rose-300", empty: "Attempts that were stopped or replaced never linger here as open work." },
   ];
   return (
     <div className="flex h-full min-h-0 flex-col px-6 pb-6 pt-5">
@@ -41,7 +42,7 @@ export function MissionControl({ board, workers, onOpen }: { board: Board | null
           )}
         </div>
       </div>
-      <div className="grid min-h-0 flex-1 grid-cols-3 gap-4">
+      <div className="grid min-h-0 flex-1 grid-cols-4 gap-4">
         {columns.map((c) => {
           const tasks = (board?.[c.key] ?? []).filter(matches);
           return (

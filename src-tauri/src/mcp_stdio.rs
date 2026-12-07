@@ -12,7 +12,7 @@ use crate::vault::{DelegateArgs, Vault, AGENTS, PRIORITIES};
 
 pub const SERVER_NAME: &str = "AgentOS-Hub";
 const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-const INSTRUCTIONS: &str = "Local-first Agent Bus and Shared Memory backed by an Obsidian vault. At session start call whoami (your identity comes from AGENTOS_HUB_TOKEN; you may write only as yourself), then fetch_pending_tasks(agent_name=<you>) and search_shared_memory(<topic>). Hand work to other agents with delegate_task instead of asking the user to copy prompts. Record architectural decisions with write_shared_memory.";
+const INSTRUCTIONS: &str = "Local-first Agent Bus and Shared Memory backed by an Obsidian vault. At session start call whoami (your identity comes from AGENTOS_HUB_TOKEN; you may write only as yourself), then fetch_pending_tasks(agent_name=<you>) and search_shared_memory(<topic>). Close every task you claim with complete_task or close_task: a task left in progress tells the fleet work is still happening when it is not. Hand work to other agents with delegate_task instead of asking the user to copy prompts. Record architectural decisions with write_shared_memory.";
 
 static CALLER: std::sync::OnceLock<crate::hub_identity::Caller> = std::sync::OnceLock::new();
 
@@ -69,6 +69,8 @@ pub fn run_from_args(args: &[String]) -> i32 {
         ),
     }
     let _ = CALLER.set(me);
+    // Mission bookkeeping closes bus tasks in this vault from any thread of this process.
+    crate::vault::set_live_root(vault.root.clone());
     eprintln!(
         "{SERVER_NAME} listening on stdio - vault: {}",
         vault.root.display()
@@ -311,7 +313,9 @@ pub fn call_tool(vault: &Vault, name: &str, args: &Value) -> anyhow::Result<Valu
     }
     // Identity: who may write, and only as themselves.
     let claimed = match name {
-        "claim_task" | "complete_task" => args.get("agent_name").and_then(Value::as_str),
+        "claim_task" | "complete_task" | "close_task" => {
+            args.get("agent_name").and_then(Value::as_str)
+        }
         "delegate_task" => args.get("creator").and_then(Value::as_str),
         "remember" | "write_shared_memory" => args.get("agent").and_then(Value::as_str),
         _ => None,
@@ -356,6 +360,19 @@ pub fn call_tool(vault: &Vault, name: &str, args: &Value) -> anyhow::Result<Valu
             str_arg(args, "agent_name")?,
             str_arg(args, "summary_of_work")?
         )?)),
+        "close_task" => {
+            let outcome = match str_arg(args, "outcome")?.to_lowercase().as_str() {
+                "completed" | "complete" => crate::vault::Close::Completed,
+                "cancelled" | "canceled" | "dropped" => crate::vault::Close::Cancelled,
+                other => anyhow::bail!("unknown outcome '{other}'; use completed or cancelled"),
+            };
+            Ok(json!(vault.close_task(
+                str_arg(args, "task_id")?,
+                str_arg(args, "agent_name")?,
+                outcome,
+                str_arg(args, "reason")?
+            )?))
+        }
         "write_shared_memory" => {
             let category = args
                 .get("category")
@@ -603,7 +620,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "fetch_pending_tasks",
-            "description": "List open tasks (Pending + In_Progress) on the Agent Bus. Call this at the start of every session with your own agent name.",
+            "description": "List open tasks (Pending + In_Progress) on the Agent Bus. Call this at the start of every session with your own agent name. Tasks you will not do belong in Pending; a started task you cannot finish must be closed as cancelled with a reason, not left in progress.",
             "inputSchema": {
                 "type": "object",
                 "properties": {"agent_name": {"type": "string", "default": "all", "description": "hermes | claude-code | qoder | antigravity | human, or all."}}
@@ -629,6 +646,20 @@ pub fn tool_definitions() -> Value {
                     "summary_of_work": {"type": "string", "description": "What was done, files changed, PR URL, verification, follow-ups."}
                 },
                 "required": ["task_id", "agent_name", "summary_of_work"]
+            }
+        },
+        {
+            "name": "close_task",
+            "description": "Close a task you own without leaving it open. outcome=completed records delivered work in Completed/; outcome=cancelled moves it In_Progress/ -> Cancelled/ with a reason, for an attempt that was stopped, failed or replaced. Use this at the end of every task you claim: a task that stays in progress tells the fleet work is still happening when it is not.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "task_id": {"type": "string", "description": "e.g. TASK-042"},
+                    "agent_name": {"type": "string", "enum": agents},
+                    "outcome": {"type": "string", "enum": ["completed", "cancelled"]},
+                    "reason": {"type": "string", "description": "Required. What happened: the PR that landed, or why the attempt ended."}
+                },
+                "required": ["task_id", "agent_name", "outcome", "reason"]
             }
         },
         {
@@ -1012,6 +1043,7 @@ mod tests {
                 "fetch_pending_tasks",
                 "claim_task",
                 "complete_task",
+                "close_task",
                 "write_shared_memory",
                 "recall",
                 "remember",

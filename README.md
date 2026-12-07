@@ -577,7 +577,7 @@ flowchart LR
     Hermes -- "Notion MCP" --> Notion[("Notion")]
 ```
 
-The vault is the single source of truth for work: every task is a Markdown file with YAML frontmatter that moves `Pending/ -> In_Progress/ -> Completed/`. Hermes stays the source of truth for conversations and settings: Studio reads its files directly and changes them through the `hermes` CLI, so Hermes's own validation always runs.
+The vault is the single source of truth for work: every task is a Markdown file with YAML frontmatter that moves `Pending/ -> In_Progress/ -> Completed/`, or to `Cancelled/` when an attempt is stopped, failed or replaced. A mission that ends always closes its bus task, and the scheduler reconciles at start-up, so an agent never claims work that is already over. Hermes stays the source of truth for conversations and settings: Studio reads its files directly and changes them through the `hermes` CLI, so Hermes's own validation always runs.
 
 ## Download
 
@@ -627,7 +627,7 @@ On first launch open **System, then Setup** and press **Auto-Setup and Repair Ev
 | 2 | Hermes Agent Engine | `hermes --version`, default model in `config.yaml` | Official Hermes installer, `hermes model` |
 | 3 | Obsidian Shared Brain | `00_Inbox` to `04_Agent_Engine` tree | Scaffolds the vault and seed files at any folder you pick |
 | 4 | Notion Cloud Sync | Notion MCP server configured and authorized in Hermes | `hermes mcp install notion`, `hermes mcp login notion` |
-| 5 | AgentOS Rust MCP Bus | Self-test over stdio (`initialize` + `tools/list` returns 24 tools), Hermes registration | `hermes mcp add agentos-hub --command <studio> --args --mcp-stdio --vault <vault>` |
+| 5 | AgentOS Rust MCP Bus | Self-test over stdio (`initialize` + `tools/list` returns 25 tools), Hermes registration | `hermes mcp add agentos-hub --command <studio> --args --mcp-stdio --vault <vault>` |
 | 6 | IDE Fleet Connectors | `agentos-hub` in `~/.claude.json`, `~/.qoder/settings.json`, `~/.gemini/config/mcp_config.json` | `claude mcp add` and JSON merges (existing files are backed up once) |
 
 Foundations (Git, GitHub CLI, Node, user `PATH` entries for `~/.local/bin`, npm and Cargo) are checked and repaired the same way. Studio also resolves tools through the persisted user `PATH`, so a freshly installed CLI works without restarting the app.
@@ -930,6 +930,7 @@ claude mcp add agentos-hub --scope user -- /path/to/agentos-studio --mcp-stdio -
 | `fetch_pending_tasks(agent_name)` | Open tasks for one agent or `all`, sorted by priority |
 | `claim_task(task_id, agent_name)` | Move a task to `In_Progress/` |
 | `complete_task(task_id, agent_name, summary_of_work)` | Move a task to `Completed/` with a completion summary |
+| `close_task(task_id, agent_name, outcome, reason)` | End a task you own: `completed` records delivered work, `cancelled` moves it to `Cancelled/` with a reason (stopped, failed or replaced attempts) |
 | `write_shared_memory(topic, content, category, type?)` | Create or append a note in `03_Memory/`. Only `type=decision` (the default) reaches `DECISION_LOG.md` |
 | `search_shared_memory(query)` | Simple keyword search across `01_Projects/` and `03_Memory/` |
 | `recall(query, repo?, k=8, max_tokens=1500)` | Ranked recall from the FTS5 index: bm25 plus recency and wikilink in-degree, superseded notes last, chunks with path and line |

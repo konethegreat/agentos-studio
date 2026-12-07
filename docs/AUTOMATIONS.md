@@ -128,6 +128,15 @@ deliberately boring.
   (`rg`, `gh search`, `gh api repos/*/readme`), because one denied command ends a headless run.
   The worker prompt carries the head and tail of a long task body (12,000 characters) rather than
   its whole activity history, and a log past 5 MB rotates to `<task>.log.1` before the next run.
+- **A mission that ends closes its bus task.** Blocking, failing, pausing, stopping, cancelling,
+  rejecting or reopening a mission closes the task it was working on: delivered work goes to
+  `Completed/`, a stopped or replaced attempt goes to `Cancelled/` with the reason. Every new
+  attempt gets a new task, so the old one never stays open. The scheduler also reconciles once at
+  start-up: every `In_Progress/` task that names a mission is checked, a task tracked by a running
+  mission stays, an old attempt is cancelled, and a task whose mission ended is closed (done to
+  `Completed/`, everything else to `Cancelled/`). Tasks with no mission line are ordinary bus work
+  and are left alone. Without this, agents kept claiming work whose mission had failed or been
+  approved days earlier.
 - **Workers inherit nothing.** Every headless worker starts with a cleared environment rebuilt
   from the allowlist on the Safety card (PATH as Studio's own search path, temp and profile
   folders, Windows basics), plus `AGENTOS_VAULT`, `AGENTOS_REPO` (the task's project, which scopes

@@ -6,6 +6,7 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
 use std::thread::sleep;
 use std::time::{Duration, SystemTime};
 
@@ -26,6 +27,7 @@ pub enum State {
     Pending,
     InProgress,
     Completed,
+    Cancelled,
 }
 
 impl State {
@@ -34,6 +36,7 @@ impl State {
             State::Pending => "Pending",
             State::InProgress => "In_Progress",
             State::Completed => "Completed",
+            State::Cancelled => "Cancelled",
         }
     }
     pub fn status(self) -> &'static str {
@@ -41,6 +44,7 @@ impl State {
             State::Pending => "pending",
             State::InProgress => "in_progress",
             State::Completed => "completed",
+            State::Cancelled => "cancelled",
         }
     }
     pub fn parse(s: &str) -> Result<State> {
@@ -48,10 +52,26 @@ impl State {
             "pending" => Ok(State::Pending),
             "in_progress" | "inprogress" => Ok(State::InProgress),
             "completed" | "done" => Ok(State::Completed),
-            other => bail!("Unknown state '{other}'. Use pending, in_progress or completed."),
+            "cancelled" | "canceled" | "dropped" => Ok(State::Cancelled),
+            other => {
+                bail!("Unknown state '{other}'. Use pending, in_progress, completed or cancelled.")
+            }
         }
     }
-    pub const ALL: [State; 3] = [State::Pending, State::InProgress, State::Completed];
+    pub const ALL: [State; 4] = [
+        State::Pending,
+        State::InProgress,
+        State::Completed,
+        State::Cancelled,
+    ];
+}
+
+/// How a bus task ends when whoever owned it stops working on it. A mission that delivered is
+/// completed; one that was stopped, failed or replaced is cancelled, never silently left open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Close {
+    Completed,
+    Cancelled,
 }
 
 /// Ordered YAML frontmatter value.
@@ -298,6 +318,8 @@ pub struct Task {
     pub claimed_at: Option<String>,
     pub completed_by: Option<String>,
     pub completed_at: Option<String>,
+    pub cancelled_by: Option<String>,
+    pub cancelled_at: Option<String>,
     pub context_files: Vec<String>,
     pub path: String,
     pub body: String,
@@ -308,6 +330,7 @@ pub struct Board {
     pub pending: Vec<Task>,
     pub in_progress: Vec<Task>,
     pub completed: Vec<Task>,
+    pub cancelled: Vec<Task>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -359,6 +382,18 @@ fn prio_rank(p: &str) -> u8 {
 #[derive(Debug, Clone)]
 pub struct Vault {
     pub root: PathBuf,
+}
+
+/// The vault the live Studio process serves. Set once at boot by the GUI and the stdio hub so
+/// mission bookkeeping writes to the real vault; tests never set it, which keeps them off it.
+static LIVE_ROOT: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn set_live_root(root: impl Into<PathBuf>) {
+    let _ = LIVE_ROOT.set(root.into());
+}
+
+pub fn live_root() -> Option<PathBuf> {
+    LIVE_ROOT.get().cloned()
 }
 
 /// What a memory note is for. Old notes have no type and read as `Fact`.
@@ -447,6 +482,7 @@ impl Vault {
             "02_Agent_Bus/Pending",
             "02_Agent_Bus/In_Progress",
             "02_Agent_Bus/Completed",
+            "02_Agent_Bus/Cancelled",
             "03_Memory",
             "04_Agent_Engine/templates",
         ] {
@@ -461,7 +497,7 @@ impl Vault {
             ("00_Inbox/README.md", "# 00_Inbox\n\nQuick dumps, raw prompts, and unsorted agent outputs.\n".into()),
             ("04_Agent_Engine/templates/CONSTITUTION.md", raw.clone()),
             ("03_Memory/SYSTEM_CONTEXT.md", format!(
-                "---\ntitle: SYSTEM_CONTEXT\ntype: system-context\nversion: 2\ntags: [memory, system, agentos]\n---\n\n# SYSTEM CONTEXT - read this first\n\n> [!important] Every agent reads this note before doing any work. Interface: the `agentos-hub` MCP server.\n\n## Constitution\n\n{}\n\n## Vault map\n- `00_Inbox/` - raw dumps\n- `01_Projects/` - one note per project\n- `02_Agent_Bus/` - `Pending/` -> `In_Progress/` -> `Completed/`\n- `03_Memory/` - this file, [[DECISION_LOG]], topic notes\n- `04_Agent_Engine/` - templates and worker logs\n- [[DASHBOARD]] - live overview\n",
+                "---\ntitle: SYSTEM_CONTEXT\ntype: system-context\nversion: 2\ntags: [memory, system, agentos]\n---\n\n# SYSTEM CONTEXT - read this first\n\n> [!important] Every agent reads this note before doing any work. Interface: the `agentos-hub` MCP server.\n\n## Constitution\n\n{}\n\n## Vault map\n- `00_Inbox/` - raw dumps\n- `01_Projects/` - one note per project\n- `02_Agent_Bus/` - `Pending/` -> `In_Progress/` -> `Completed/` or `Cancelled/`\n- `03_Memory/` - this file, [[DECISION_LOG]], topic notes\n- `04_Agent_Engine/` - templates and worker logs\n- [[DASHBOARD]] - live overview\n",
                 crate::constitution::managed_block(&raw, crate::constitution::Kind::System))),
             ("03_Memory/DECISION_LOG.md", format!(
                 "---\ntitle: DECISION_LOG\ntype: decision-log\ntags: [memory, decisions, agentos]\n---\n\n# Decision Log\n\nChronological record of decisions. Newest entries at the bottom.\n\n### {} - [architecture] Vault initialized by AgentOS Studio\n- **By:** agentos-studio\n- Vault scaffolded as the canonical shared memory and task bus.\n", now())),
@@ -486,6 +522,7 @@ impl Vault {
             "02_Agent_Bus/Pending",
             "02_Agent_Bus/In_Progress",
             "02_Agent_Bus/Completed",
+            "02_Agent_Bus/Cancelled",
             "03_Memory",
             "04_Agent_Engine",
         ]
@@ -555,6 +592,8 @@ impl Vault {
             claimed_at: opt("claimed_at"),
             completed_by: opt("completed_by"),
             completed_at: opt("completed_at"),
+            cancelled_by: opt("cancelled_by"),
+            cancelled_at: opt("cancelled_at"),
             context_files: doc.list("context_files"),
             path: path.display().to_string(),
             body: doc.body.clone(),
@@ -584,10 +623,13 @@ impl Vault {
     pub fn board(&self) -> Board {
         let mut completed = self.tasks_in(State::Completed);
         completed.sort_by(|a, b| b.completed_at.cmp(&a.completed_at).then(b.id.cmp(&a.id)));
+        let mut cancelled = self.tasks_in(State::Cancelled);
+        cancelled.sort_by(|a, b| b.cancelled_at.cmp(&a.cancelled_at).then(b.id.cmp(&a.id)));
         Board {
             pending: self.tasks_in(State::Pending),
             in_progress: self.tasks_in(State::InProgress),
             completed,
+            cancelled,
         }
     }
 
@@ -766,6 +808,66 @@ impl Vault {
         Ok(format!("{tid} completed by {who} -> {}", dst.display()))
     }
 
+    /// Close a task that its owner stopped working on. `Completed` records delivered work;
+    /// `Cancelled` records an attempt that was stopped, failed or replaced, so a mission's bus
+    /// task never outlives the mission. Only an open task moves; a closed one is left alone.
+    pub fn close_task(
+        &self,
+        id: &str,
+        actor: &str,
+        outcome: Close,
+        reason: &str,
+    ) -> Result<String> {
+        let tid = norm_task_id(id)?;
+        let reason = reason.trim();
+        if reason.is_empty() {
+            bail!("a close needs a reason");
+        }
+        let _lock = BusLock::acquire(&self.bus())?;
+        let Some((src, from)) = self.find_task(&tid, &State::ALL) else {
+            bail!("{tid} not found");
+        };
+        let to = match outcome {
+            Close::Completed => State::Completed,
+            Close::Cancelled => State::Cancelled,
+        };
+        if from == to || matches!(from, State::Completed | State::Cancelled) {
+            drop(_lock);
+            return Ok(format!(
+                "{tid} is already {} - left as it is",
+                from.status()
+            ));
+        }
+        let mut doc = Doc::parse(&fs::read_to_string(&src)?);
+        let ts = now();
+        doc.set_str("status", to.status());
+        match outcome {
+            Close::Completed => {
+                doc.set_str("completed_by", actor);
+                doc.set_str("completed_at", &ts);
+            }
+            Close::Cancelled => {
+                doc.set_str("cancelled_by", actor);
+                doc.set_str("cancelled_at", &ts);
+            }
+        }
+        doc.body = format!(
+            "{}\n- {ts} - closed by {actor} as {}: {reason}\n",
+            doc.body.trim_end(),
+            to.status()
+        );
+        let dst = self.state_dir(to).join(src.file_name().unwrap_or_default());
+        atomic_write(&dst, &doc.render())?;
+        fs::remove_file(&src)?;
+        drop(_lock);
+        self.refresh_dashboard()?;
+        Ok(format!(
+            "{tid} closed as {} by {actor} -> {}",
+            to.status(),
+            dst.display()
+        ))
+    }
+
     /// Move a task to any state (used by the Kanban board), recording who moved it.
     pub fn move_task(&self, id: &str, to: State, actor: &str) -> Result<String> {
         let tid = norm_task_id(id)?;
@@ -801,13 +903,22 @@ impl Vault {
             doc.meta.retain(|(k, _)| {
                 !matches!(
                     k.as_str(),
-                    "claimed_by" | "claimed_at" | "completed_by" | "completed_at"
+                    "claimed_by"
+                        | "claimed_at"
+                        | "completed_by"
+                        | "completed_at"
+                        | "cancelled_by"
+                        | "cancelled_at"
                 )
             });
         }
         if to == State::Completed {
             doc.set_str("completed_by", "human");
             doc.set_str("completed_at", &ts);
+        }
+        if to == State::Cancelled {
+            doc.set_str("cancelled_by", "human");
+            doc.set_str("cancelled_at", &ts);
         }
         doc.body = format!(
             "{}\n- {ts} - moved to {} by {actor}\n",
@@ -1403,7 +1514,7 @@ impl Vault {
     /// Rewrite the task section of DASHBOARD.md between the AgentOS markers.
     pub fn refresh_dashboard(&self) -> Result<()> {
         let mut rows = Vec::new();
-        let mut counts = [0usize; 3];
+        let mut counts = [0usize; 4];
         for (i, (label, s)) in [
             ("Pending", State::Pending),
             ("In Progress", State::InProgress),
@@ -1426,13 +1537,19 @@ impl Vault {
         }
         let completed = self.board().completed;
         counts[2] = completed.len();
+        let mut cancelled = self.tasks_in(State::Cancelled);
+        cancelled.sort_by(|a, b| b.cancelled_at.cmp(&a.cancelled_at).then(b.id.cmp(&a.id)));
+        counts[3] = cancelled.len();
         let mut lines = vec![
             DASH_START.to_string(),
             format!("_Auto-refreshed by AgentOS-Hub at {}_", now()),
             String::new(),
-            "| Pending | In Progress | Completed |".into(),
-            "|:---:|:---:|:---:|".into(),
-            format!("| {} | {} | {} |", counts[0], counts[1], counts[2]),
+            "| Pending | In Progress | Completed | Cancelled |".into(),
+            "|:---:|:---:|:---:|:---:|".into(),
+            format!(
+                "| {} | {} | {} | {} |",
+                counts[0], counts[1], counts[2], counts[3]
+            ),
             String::new(),
             "#### Active tasks".into(),
             String::new(),
@@ -1461,6 +1578,28 @@ impl Vault {
                     t.title,
                     t.completed_by.clone().unwrap_or_default(),
                     t.completed_at.clone().unwrap_or_default()
+                ));
+            }
+        }
+        if !cancelled.is_empty() {
+            lines.extend([
+                "".into(),
+                "#### Recently closed without delivery".into(),
+                "".into(),
+                "| ID | Title | Closed by | Closed at |".into(),
+                "|---|---|---|---|".into(),
+            ]);
+            for t in cancelled.iter().take(5) {
+                let link = Path::new(&t.path)
+                    .strip_prefix(&self.root)
+                    .map(|p| p.with_extension("").to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_default();
+                lines.push(format!(
+                    "| [[{link}\\|{}]] | {} | {} | {} |",
+                    t.id,
+                    t.title,
+                    t.cancelled_by.clone().unwrap_or_default(),
+                    t.cancelled_at.clone().unwrap_or_default()
                 ));
             }
         }
@@ -1526,7 +1665,92 @@ mod tests {
         assert_eq!(b.pending[0].title, "Second: with colon");
         assert_eq!(b.completed[0].completed_by.as_deref(), Some("qoder"));
         let dash = fs::read_to_string(v.dashboard()).unwrap();
-        assert!(dash.contains("| 1 | 0 | 1 |"));
+        assert!(dash.contains("| 1 | 0 | 1 | 0 |"));
+    }
+
+    #[test]
+    fn close_task_cancels_an_open_task_and_is_idempotent() {
+        let (_d, v) = vault();
+        v.delegate_task(args("Abandoned attempt", "qoder")).unwrap();
+        v.claim_task("TASK-001", "qoder").unwrap();
+
+        let first = v
+            .close_task(
+                "TASK-001",
+                "studio",
+                Close::Cancelled,
+                "mission M-100 failed",
+            )
+            .unwrap();
+        assert!(first.contains("cancelled"), "unexpected: {first}");
+        let b = v.board();
+        assert!(b.in_progress.is_empty());
+        assert_eq!(b.cancelled.len(), 1);
+        assert_eq!(b.cancelled[0].cancelled_by.as_deref(), Some("studio"));
+        assert!(b.cancelled[0].cancelled_at.is_some());
+        let body = fs::read_to_string(&b.cancelled[0].path).unwrap();
+        assert!(body.contains("mission M-100 failed"));
+
+        let again = v
+            .close_task(
+                "TASK-001",
+                "studio",
+                Close::Cancelled,
+                "mission M-100 failed",
+            )
+            .unwrap();
+        assert!(again.contains("already cancelled"), "unexpected: {again}");
+        assert_eq!(v.board().cancelled.len(), 1);
+
+        let dash = fs::read_to_string(v.dashboard()).unwrap();
+        assert!(dash.contains("| 0 | 0 | 0 | 1 |"));
+        assert!(dash.contains("closed without delivery"));
+    }
+
+    #[test]
+    fn close_task_completes_when_the_work_landed() {
+        let (_d, v) = vault();
+        v.delegate_task(args("Landed", "qoder")).unwrap();
+        v.claim_task("TASK-001", "qoder").unwrap();
+        v.close_task(
+            "TASK-001",
+            "studio",
+            Close::Completed,
+            "mission M-101 approved",
+        )
+        .unwrap();
+        let b = v.board();
+        assert_eq!(b.completed.len(), 1);
+        assert!(b.completed[0].completed_at.is_some());
+        assert!(v.board().cancelled.is_empty());
+    }
+
+    #[test]
+    fn close_task_needs_a_reason_and_finds_the_task() {
+        let (_d, v) = vault();
+        v.delegate_task(args("Reason", "hermes")).unwrap();
+        assert!(v
+            .close_task("TASK-001", "studio", Close::Cancelled, "   ")
+            .is_err());
+        assert!(v
+            .close_task("TASK-999", "studio", Close::Cancelled, "gone")
+            .unwrap_err()
+            .to_string()
+            .contains("not found"));
+    }
+
+    #[test]
+    fn reopening_a_cancelled_task_clears_the_cancelled_fields() {
+        let (_d, v) = vault();
+        v.delegate_task(args("Reopen me", "hermes")).unwrap();
+        v.claim_task("TASK-001", "hermes").unwrap();
+        v.close_task("TASK-001", "studio", Close::Cancelled, "stop")
+            .unwrap();
+        v.move_task("TASK-001", State::Pending, "human").unwrap();
+        let b = v.board();
+        assert_eq!(b.pending.len(), 1);
+        assert!(b.pending[0].cancelled_by.is_none());
+        assert!(b.pending[0].cancelled_at.is_none());
     }
 
     #[test]

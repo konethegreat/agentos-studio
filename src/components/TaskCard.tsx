@@ -9,6 +9,7 @@ const STATES: { id: TaskState; label: string }[] = [
   { id: "pending", label: "Pending" },
   { id: "in_progress", label: "In Progress" },
   { id: "completed", label: "Completed" },
+  { id: "cancelled", label: "Cancelled" },
 ];
 
 const RUNNERS = ["hermes", "claude-code"] as const;
@@ -18,8 +19,8 @@ export function TaskCard({ task, running, onOpen }: { task: Task; running: boole
   const toast = useToast();
   const [menu, setMenu] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const when = task.completed_at ?? task.claimed_at ?? task.timestamp;
-  const done = task.state === "completed";
+  const when = task.completed_at ?? task.cancelled_at ?? task.claimed_at ?? task.timestamp;
+  const done = task.state === "completed" || task.state === "cancelled";
   const primary: Runner = task.assigned_to === "claude-code" ? "claude-code" : "hermes";
   const other: Runner = primary === "hermes" ? "claude-code" : "hermes";
 

@@ -951,9 +951,59 @@ pub fn keep_awake(on: bool) {
 #[cfg(not(windows))]
 pub fn keep_awake(_on: bool) {}
 
+/// Close bus tasks left open by missions that are already over, so the bus never offers work that
+/// nobody is doing. A task belongs to a mission through its `Mission: M-xxx.` line. Rules:
+/// a task tracked by a running mission stays; an old attempt of a mission that tracks another
+/// task is cancelled; a mission that ended closes its own task (done -> Completed, everything
+/// else -> Cancelled). A task with no mission, or naming one the store no longer has, is ordinary
+/// bus work and is left alone.
+pub fn reconcile_bus_tasks(v: &Vault) -> Vec<String> {
+    let mut changed = Vec::new();
+    for t in v.board().in_progress {
+        let Some(mid) = crate::bus::mission_from_body(&t.body) else {
+            continue;
+        };
+        let Ok(Some(m)) = missions::get(&mid) else {
+            continue;
+        };
+        let tracked = m.task_id.as_deref() == Some(t.id.as_str());
+        let (outcome, why) = match m.status.as_str() {
+            "running" if tracked => continue,
+            "running" => (
+                crate::vault::Close::Cancelled,
+                format!("mission {mid} now tracks another task"),
+            ),
+            "review" if tracked => continue,
+            "review" => (
+                crate::vault::Close::Cancelled,
+                format!("mission {mid} is in review on another task"),
+            ),
+            "done" => (
+                crate::vault::Close::Completed,
+                format!("mission {mid} is done"),
+            ),
+            "failed" | "blocked" | "paused" | "queued" => (
+                crate::vault::Close::Cancelled,
+                format!("mission {mid} is {}", m.status),
+            ),
+            _ => continue,
+        };
+        match v.close_task(&t.id, "agentos-studio", outcome, &why) {
+            Ok(_) => changed.push(format!("{}: {why}", t.id)),
+            Err(e) => eprintln!("reconcile: could not close {}: {e:#}", t.id),
+        }
+    }
+    changed
+}
+
 /// The scheduler thread: one pass a minute while the app is open.
 pub fn start_scheduler(vault_root: std::path::PathBuf) {
     std::thread::spawn(move || {
+        // A task left open by a mission that ended while Studio was closed is closed now, before
+        // any agent is offered it.
+        for line in reconcile_bus_tasks(&Vault::new(&vault_root)) {
+            eprintln!("reconcile: {line}");
+        }
         let mut pass: u64 = 0;
         let mut goal_pass: u64 = 0;
         loop {
@@ -1569,6 +1619,102 @@ mod tests {
             "blocked",
             "a held recovery never changes the board"
         );
+        crate::store::set_test_db(None);
+    }
+
+    #[test]
+    fn reconcile_closes_open_tasks_of_finished_missions_only() {
+        let d = tempfile::tempdir().unwrap();
+        let _g = crate::store::test_env_lock();
+        crate::store::set_test_db(Some(d.path().join("studio.db")));
+        let v = Vault::new(d.path().join("vault"));
+        v.scaffold().unwrap();
+
+        let new_task = |who: &str| {
+            v.delegate_task(crate::vault::DelegateArgs {
+                title: "t".into(),
+                assigned_to: who.into(),
+                creator: "test".into(),
+                project: "repo".into(),
+                context_files: Vec::new(),
+                instructions: "do it".into(),
+                priority: "high".into(),
+            })
+            .unwrap()["id"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        let mission = |status_setup: &dyn Fn(&str)| {
+            let m = missions::create(
+                "repo",
+                "goal",
+                "acceptance",
+                "implementer",
+                "qoder",
+                "claude-subscription",
+                "",
+                0.0,
+            )
+            .unwrap();
+            let task = new_task("qoder");
+            v.claim_task(&task, "qoder").unwrap();
+            v.log_activity(&task, &format!("Mission: {}. Role: implementer.", m.id))
+                .unwrap();
+            missions::dispatch(&m.id, &task).unwrap();
+            status_setup(&m.id);
+            (m.id, task)
+        };
+
+        // A failed mission, a paused one, and a running one that still owns its task.
+        let (failed_id, failed_task) = mission(&|id| {
+            missions::block(id, "worker crashed", true).unwrap();
+        });
+        let (paused_id, paused_task) = mission(&|id| {
+            missions::stop(id, "owner stopped it").unwrap();
+        });
+        let (running_id, running_task) = mission(&|_id| {});
+
+        // An old attempt of the running mission: it names the mission but the mission tracks a
+        // different task, so nobody is working on it.
+        let old_task = new_task("qoder");
+        v.claim_task(&old_task, "qoder").unwrap();
+        v.log_activity(
+            &old_task,
+            &format!("Mission: {running_id}. Role: implementer."),
+        )
+        .unwrap();
+
+        // A mission approved while its task was still open.
+        let (done_id, done_task) = mission(&|id| {
+            missions::submit_for_review(id, 0.0).unwrap();
+            missions::review(id, "claude-code", "approve", "looks right").unwrap();
+        });
+        assert_eq!(missions::get(&done_id).unwrap().unwrap().status, "done");
+
+        // A task with no mission is ordinary bus work and must not move.
+        let plain = new_task("qoder");
+        v.claim_task(&plain, "qoder").unwrap();
+
+        reconcile_bus_tasks(&v);
+
+        let board = v.board();
+        let open: Vec<&str> = board.in_progress.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(open, vec![running_task.as_str(), plain.as_str()]);
+        let cancelled: Vec<&str> = board.cancelled.iter().map(|t| t.id.as_str()).collect();
+        for t in [&failed_task, &paused_task, &old_task] {
+            assert!(
+                cancelled.contains(&t.as_str()),
+                "{t} must be cancelled: {cancelled:?}"
+            );
+        }
+        let completed: Vec<&str> = board.completed.iter().map(|t| t.id.as_str()).collect();
+        assert!(completed.contains(&done_task.as_str()), "{completed:?}");
+        assert_eq!(missions::get(&failed_id).unwrap().unwrap().status, "failed");
+        assert_eq!(missions::get(&paused_id).unwrap().unwrap().status, "paused");
+
+        // Running it again is a no-op.
+        assert!(reconcile_bus_tasks(&v).is_empty());
         crate::store::set_test_db(None);
     }
 
