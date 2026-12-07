@@ -37,6 +37,15 @@ Wiring a multi-agent setup by hand means hours of `PATH` fixes, CLI installs, OA
 - **Public APIs catalog.** The public-apis list (about 2,700 APIs across 50 categories) is fetched once from GitHub, cached on disk and searchable in Code > Public APIs and by agents through the `search_public_apis` hub tool: filter by category, auth and HTTPS, then copy a ready prompt for any entry. [docs/PUBLIC-APIS.md](docs/PUBLIC-APIS.md).
 - **Agent Bus, fleet manager and constitution studio.** The live queue board over your vault with mission search, status filters and a waiting line that names the reason a mission has not started, rule sync for every local repository, and one-click broadcast of your agent constitution, all from v0.1.
 
+## What is new in 2.11.0
+
+The Agent Bus records what happened, and a dead claim can no longer pass as active work.
+
+- **Mission tasks close themselves.** Completing, stopping, pausing, cancelling or rejecting a mission now closes its bus task: completed when the work landed, cancelled with the reason otherwise. At start-up the hub also closes tasks whose mission already ended, including retries a running mission no longer tracks. The board gains a Cancelled state with its own dashboard column, and `close_task` is a hub tool every agent can call.
+- **Read task history.** The new `list_tasks` hub tool reads every state across the vault, newest first: what was delivered, what was stopped and why, filterable by state, repository, text and date. `recall` cannot see the bus, so agents now check history before re-attempting work that may already exist.
+- **Stale claims are flagged.** `fetch_pending_tasks` and `list_tasks` mark any claim sitting in progress for over a week as `stale`, so an abandoned claim is visible instead of reading as activity.
+- **An updater feed with every platform.** The four build jobs used to write `latest.json` in turn, and the last job to read could drop another platform (2.10.2 shipped without its Windows keys). A final feed job now writes the union from the release assets and fails when the public feed does not serve the version for every platform.
+
 ## What is new in 2.10.2
 
 A Studio installer now has to prove where it came from before it runs, and the audit log stops storing anything that looks like a credential.

@@ -140,7 +140,11 @@ fn native_catalog_respects_scoped_policy_without_writes() {
     let db = root.path().join("studio.db");
     let before = std::fs::read(&db).unwrap();
     let tools = native_catalog(root.path(), TOKEN);
-    assert_eq!(tools.len(), 22);
+    let total = agentos_studio_lib::mcp_stdio::tool_definitions()
+        .as_array()
+        .unwrap()
+        .len();
+    assert_eq!(tools.len(), total - 2);
     assert!(!tools
         .iter()
         .any(|tool| ["recall", "studio_status"].contains(&tool["name"].as_str().unwrap())));
@@ -156,7 +160,14 @@ fn native_catalog_without_token_can_be_legacy_or_empty() {
     let db = root.path().join("studio.db");
     let before = std::fs::read(&db).unwrap();
     let tools = native_catalog(root.path(), "");
-    assert_eq!(tools.len(), 18);
+    let total = agentos_studio_lib::mcp_stdio::tool_definitions()
+        .as_array()
+        .unwrap()
+        .len();
+    assert_eq!(
+        tools.len(),
+        total - agentos_studio_lib::studio_read::TOOLS.len()
+    );
     assert!(tools
         .iter()
         .all(|tool| !agentos_studio_lib::studio_read::TOOLS
