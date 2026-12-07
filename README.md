@@ -627,7 +627,7 @@ On first launch open **System, then Setup** and press **Auto-Setup and Repair Ev
 | 2 | Hermes Agent Engine | `hermes --version`, default model in `config.yaml` | Official Hermes installer, `hermes model` |
 | 3 | Obsidian Shared Brain | `00_Inbox` to `04_Agent_Engine` tree | Scaffolds the vault and seed files at any folder you pick |
 | 4 | Notion Cloud Sync | Notion MCP server configured and authorized in Hermes | `hermes mcp install notion`, `hermes mcp login notion` |
-| 5 | AgentOS Rust MCP Bus | Self-test over stdio (`initialize` + `tools/list` returns 25 tools), Hermes registration | `hermes mcp add agentos-hub --command <studio> --args --mcp-stdio --vault <vault>` |
+| 5 | AgentOS Rust MCP Bus | Self-test over stdio (`initialize` + `tools/list` returns 26 tools), Hermes registration | `hermes mcp add agentos-hub --command <studio> --args --mcp-stdio --vault <vault>` |
 | 6 | IDE Fleet Connectors | `agentos-hub` in `~/.claude.json`, `~/.qoder/settings.json`, `~/.gemini/config/mcp_config.json` | `claude mcp add` and JSON merges (existing files are backed up once) |
 
 Foundations (Git, GitHub CLI, Node, user `PATH` entries for `~/.local/bin`, npm and Cargo) are checked and repaired the same way. Studio also resolves tools through the persisted user `PATH`, so a freshly installed CLI works without restarting the app.
@@ -927,10 +927,11 @@ claude mcp add agentos-hub --scope user -- /path/to/agentos-studio --mcp-stdio -
 | Tool | Purpose |
 |---|---|
 | `delegate_task(title, assigned_to, creator, project, context_files, instructions, priority)` | Create a task in `02_Agent_Bus/Pending/` for `hermes`, `claude-code`, `qoder`, `antigravity` or `human` |
-| `fetch_pending_tasks(agent_name)` | Open tasks for one agent or `all`, sorted by priority |
+| `fetch_pending_tasks(agent_name)` | Open tasks for one agent or `all`, sorted by priority; `stale=true` marks a claim untouched for over a week |
 | `claim_task(task_id, agent_name)` | Move a task to `In_Progress/` |
 | `complete_task(task_id, agent_name, summary_of_work)` | Move a task to `Completed/` with a completion summary |
 | `close_task(task_id, agent_name, outcome, reason)` | End a task you own: `completed` records delivered work, `cancelled` moves it to `Cancelled/` with a reason (stopped, failed or replaced attempts) |
+| `list_tasks(state?, repo?, q?, since?, limit?)` | Task history across the four states, newest first: what was delivered, what was stopped and why, and which claims went stale. `state=completed` or `state=cancelled` with `repo` narrows to one project |
 | `write_shared_memory(topic, content, category, type?)` | Create or append a note in `03_Memory/`. Only `type=decision` (the default) reaches `DECISION_LOG.md` |
 | `search_shared_memory(query)` | Simple keyword search across `01_Projects/` and `03_Memory/` |
 | `recall(query, repo?, k=8, max_tokens=1500)` | Ranked recall from the FTS5 index: bm25 plus recency and wikilink in-degree, superseded notes last, chunks with path and line |
