@@ -81,7 +81,7 @@ fn comp(
 
 /// Full supported catalog size, kept in step with `mcp_stdio::tool_definitions` for parity tests.
 /// A healthy self-test may list fewer tools, including none, under the caller's policies.
-pub const HUB_TOOLS: usize = 24;
+pub const HUB_TOOLS: usize = 25;
 
 fn optional(mut c: Component) -> Component {
     c.optional = true;

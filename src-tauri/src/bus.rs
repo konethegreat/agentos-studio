@@ -1203,6 +1203,10 @@ pub fn run_task_now(
             "{} is already completed; move it back to Pending to run it again",
             task.id
         ),
+        State::Cancelled => bail!(
+            "{} was cancelled; move it back to Pending to run it again",
+            task.id
+        ),
         State::Pending => {
             vault.claim_task(&task.id, &agent)?;
         }

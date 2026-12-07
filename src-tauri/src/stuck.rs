@@ -189,6 +189,14 @@ pub fn check_bus(v: &Vault, m: &Mission, task: &str, now: i64) -> Option<String>
     if state == State::Pending && !headless {
         return None;
     }
+    if state == State::Cancelled {
+        // A cancelled task never gets a worker, so a mission still pointing at one would hold a
+        // scheduler slot for ever. Block it and let the owner decide.
+        let reason = format!("its bus task {task} was cancelled");
+        let _ = missions::block(&m.id, &reason, false);
+        reset(&m.id);
+        return Some(format!("{}: blocked, its bus task was cancelled", m.id));
+    }
     if state == State::Completed {
         return None;
     }

@@ -173,6 +173,8 @@ pub fn run_gui() {
                 .map(|s| s.vault_path())
                 .unwrap_or_default();
             let v = vault::Vault::new(&root);
+            // Mission bookkeeping closes bus tasks in this vault; tests never reach this line.
+            vault::set_live_root(root.clone());
             if v.structure_ok().0 {
                 if let Err(e) = bus::start_watcher(handle.clone(), &st.bus, &root) {
                     eprintln!("vault watcher not started: {e:#}");
