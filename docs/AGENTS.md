@@ -4,6 +4,15 @@ AgentOS Studio's goal for Phase C is that the owner never copies text between to
 work, context and questions to each other through the `agentos-hub` MCP server, and every exchange
 is written to one log (`studio.db` table `agent_events`, schema 9) that the run timeline reads.
 
+## Reading history before starting
+
+`list_tasks` reads the bus in every state, newest first, with the completion summary or the closing
+reason and the agent that did it. `state=completed` or `state=cancelled` with `repo` tells an agent
+what was already delivered for a repository and why earlier attempts were stopped, which `recall`
+cannot see because it indexes memory and project notes, not the bus. `fetch_pending_tasks` marks any
+claim older than a week as `stale=true`: an agent closes what it abandoned with `close_task`, so a
+dead claim never reads as active work.
+
 ## The agent registry
 
 Fleet > Agents shows one card per agent, and the `agents` hub tool returns the same cards, so an agent

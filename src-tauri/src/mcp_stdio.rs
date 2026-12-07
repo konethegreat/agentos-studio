@@ -8,11 +8,11 @@ use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
-use crate::vault::{DelegateArgs, Vault, AGENTS, PRIORITIES};
+use crate::vault::{DelegateArgs, State, Task, Vault, AGENTS, PRIORITIES};
 
 pub const SERVER_NAME: &str = "AgentOS-Hub";
 const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-const INSTRUCTIONS: &str = "Local-first Agent Bus and Shared Memory backed by an Obsidian vault. At session start call whoami (your identity comes from AGENTOS_HUB_TOKEN; you may write only as yourself), then fetch_pending_tasks(agent_name=<you>) and search_shared_memory(<topic>). Close every task you claim with complete_task or close_task: a task left in progress tells the fleet work is still happening when it is not. Hand work to other agents with delegate_task instead of asking the user to copy prompts. Record architectural decisions with write_shared_memory.";
+const INSTRUCTIONS: &str = "Local-first Agent Bus and Shared Memory backed by an Obsidian vault. At session start call whoami (your identity comes from AGENTOS_HUB_TOKEN; you may write only as yourself), then fetch_pending_tasks(agent_name=<you>) and search_shared_memory(<topic>). Before starting work that may have been attempted before, call list_tasks (state and repo narrow it) to read what was completed there and why past attempts were cancelled. A claimed task older than a week is flagged stale=true: close what you abandon with close_task, and do not hold a claim you are not working. Close every task you claim with complete_task or close_task: a task left in progress tells the fleet work is still happening when it is not. Hand work to other agents with delegate_task instead of asking the user to copy prompts. Append to an existing memory note with write_shared_memory instead of creating a near-duplicate title, and supersede a note whose fact changed. Record architectural decisions with write_shared_memory.";
 
 static CALLER: std::sync::OnceLock<crate::hub_identity::Caller> = std::sync::OnceLock::new();
 
@@ -238,6 +238,156 @@ fn str_arg<'a>(args: &'a Value, key: &str) -> anyhow::Result<&'a str> {
         .ok_or_else(|| anyhow::anyhow!("missing required string argument '{key}'"))
 }
 
+/// How long a claim may sit before every agent sees it flagged as stale.
+const STALE_AFTER_DAYS: i64 = 7;
+
+/// The timestamp that says when a task entered its current state.
+fn task_when(t: &Task) -> &str {
+    t.completed_at
+        .as_deref()
+        .or(t.cancelled_at.as_deref())
+        .or(t.claimed_at.as_deref())
+        .unwrap_or(&t.timestamp)
+}
+
+fn task_by(t: &Task) -> &str {
+    t.completed_by
+        .as_deref()
+        .or(t.cancelled_by.as_deref())
+        .or(t.claimed_by.as_deref())
+        .unwrap_or("")
+}
+
+/// A claim is stale when it has been in progress for more than a week and no one closed it.
+/// Pending tasks are nobody's responsibility yet, so they are never stale.
+fn is_stale_claim(t: &Task, now: i64) -> bool {
+    if t.state != State::InProgress {
+        return false;
+    }
+    let Some(at) = t.claimed_at.as_deref() else {
+        return false;
+    };
+    match chrono::DateTime::parse_from_rfc3339(at) {
+        Ok(d) => now.saturating_sub(d.timestamp()) > STALE_AFTER_DAYS * 86_400,
+        Err(_) => false,
+    }
+}
+
+fn clip(s: &str, n: usize) -> String {
+    if s.chars().count() > n {
+        format!("{}...", s.chars().take(n).collect::<String>())
+    } else {
+        s.to_string()
+    }
+}
+
+/// The completion summary when the task delivered, else its last activity line.
+fn task_summary(t: &Task) -> String {
+    if let Some(pos) = t.body.find("## Completion summary") {
+        let tail = &t.body[pos + "## Completion summary".len()..];
+        let mut flat = String::new();
+        for line in tail.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('>') {
+                continue;
+            }
+            if !flat.is_empty() {
+                flat.push(' ');
+            }
+            flat.push_str(line);
+        }
+        if !flat.is_empty() {
+            return clip(&flat, 400);
+        }
+    }
+    let last = t
+        .body
+        .lines()
+        .rev()
+        .find(|l| l.trim_start().starts_with("- "));
+    match last {
+        Some(l) => clip(l.trim_start().trim_start_matches("- ").trim(), 280),
+        None => String::new(),
+    }
+}
+
+fn list_tasks(vault: &Vault, args: &Value) -> anyhow::Result<Value> {
+    let state = args
+        .get("state")
+        .and_then(Value::as_str)
+        .unwrap_or("all")
+        .to_lowercase();
+    let states: Vec<State> = match state.as_str() {
+        "all" => State::ALL.to_vec(),
+        "completed" => vec![State::Completed],
+        "cancelled" | "canceled" => vec![State::Cancelled],
+        "open" => vec![State::Pending, State::InProgress],
+        "pending" => vec![State::Pending],
+        "in_progress" | "inprogress" => vec![State::InProgress],
+        other => anyhow::bail!(
+            "unknown state '{other}'; use all, completed, cancelled, open, pending or in_progress"
+        ),
+    };
+    let board = vault.board();
+    let mut tasks: Vec<Task> = Vec::new();
+    for s in &states {
+        let mut part = match s {
+            State::Pending => board.pending.clone(),
+            State::InProgress => board.in_progress.clone(),
+            State::Completed => board.completed.clone(),
+            State::Cancelled => board.cancelled.clone(),
+        };
+        tasks.append(&mut part);
+    }
+    if let Some(repo) = args.get("repo").and_then(Value::as_str) {
+        let repo = repo.trim().to_lowercase();
+        if !repo.is_empty() {
+            tasks.retain(|t| t.project.to_lowercase().contains(&repo));
+        }
+    }
+    if let Some(q) = args.get("q").and_then(Value::as_str) {
+        let q = q.trim().to_lowercase();
+        if !q.is_empty() {
+            tasks.retain(|t| {
+                t.title.to_lowercase().contains(&q) || t.body.to_lowercase().contains(&q)
+            });
+        }
+    }
+    if let Some(since) = args.get("since").and_then(Value::as_str) {
+        let since = since.trim();
+        if since.chars().count() < 10 {
+            anyhow::bail!("since must start with a date, YYYY-MM-DD");
+        }
+        // RFC3339 timestamps sort correctly against a date prefix.
+        tasks.retain(|t| task_when(t) >= since);
+    }
+    let limit = args
+        .get("limit")
+        .and_then(Value::as_u64)
+        .unwrap_or(20)
+        .clamp(1, 100) as usize;
+    tasks.sort_by(|a, b| task_when(b).cmp(task_when(a)).then(b.id.cmp(&a.id)));
+    let now = chrono::Utc::now().timestamp();
+    let out: Vec<Value> = tasks
+        .iter()
+        .take(limit)
+        .map(|t| {
+            json!({
+                "id": t.id,
+                "title": t.title,
+                "state": t.state.status(),
+                "project": t.project,
+                "priority": t.priority,
+                "when": task_when(t),
+                "by": task_by(t),
+                "summary": task_summary(t),
+                "stale": is_stale_claim(t, now),
+            })
+        })
+        .collect();
+    Ok(Value::Array(out))
+}
+
 /// The project a hub session declares, when the launcher set `AGENTOS_REPO`.
 fn repo_env() -> Option<String> {
     std::env::var(crate::permissions::REPO_ENV)
@@ -350,8 +500,18 @@ pub fn call_tool(vault: &Vault, name: &str, args: &Value) -> anyhow::Result<Valu
                 .get("agent_name")
                 .and_then(Value::as_str)
                 .unwrap_or("all");
-            Ok(serde_json::to_value(vault.fetch_pending_tasks(agent)?)?)
+            let now = chrono::Utc::now().timestamp();
+            let mut out = Vec::new();
+            for t in &vault.fetch_pending_tasks(agent)? {
+                let mut v = serde_json::to_value(t)?;
+                if let Some(o) = v.as_object_mut() {
+                    o.insert("stale".into(), json!(is_stale_claim(t, now)));
+                }
+                out.push(v);
+            }
+            Ok(Value::Array(out))
         }
+        "list_tasks" => list_tasks(vault, args),
         "claim_task" => Ok(json!(
             vault.claim_task(str_arg(args, "task_id")?, str_arg(args, "agent_name")?)?
         )),
@@ -620,7 +780,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "fetch_pending_tasks",
-            "description": "List open tasks (Pending + In_Progress) on the Agent Bus. Call this at the start of every session with your own agent name. Tasks you will not do belong in Pending; a started task you cannot finish must be closed as cancelled with a reason, not left in progress.",
+            "description": "List open tasks (Pending + In_Progress) on the Agent Bus. Call this at the start of every session with your own agent name. Tasks you will not do belong in Pending; a started task you cannot finish must be closed as cancelled with a reason, not left in progress. stale=true marks a claim that has sat in progress for over a week with no close.",
             "inputSchema": {
                 "type": "object",
                 "properties": {"agent_name": {"type": "string", "default": "all", "description": "hermes | claude-code | qoder | antigravity | human, or all."}}
@@ -663,8 +823,23 @@ pub fn tool_definitions() -> Value {
             }
         },
         {
+            "name": "list_tasks",
+            "description": "Read task history across the four states, newest first, to see what was already done, delivered or stopped on a repository and why. Use it before starting work that may have been attempted before: state=completed and state=cancelled with repo narrow it to one project. summary is the completion summary or the closing reason; stale=true marks an abandoned claim.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "state": {"type": "string", "enum": ["all", "completed", "cancelled", "open", "pending", "in_progress"], "default": "all", "description": "all, completed, cancelled, open (pending + in progress), pending or in_progress."},
+                    "repo": {"type": "string", "description": "Case-insensitive match on the task's project."},
+                    "q": {"type": "string", "description": "Case-insensitive match on the title or body."},
+                    "since": {"type": "string", "description": "Only tasks whose current-state time is on or after this date, YYYY-MM-DD."},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20}
+                },
+                "required": []
+            }
+        },
+        {
             "name": "write_shared_memory",
-            "description": "Create or append a structured note in 03_Memory/ and log it in DECISION_LOG.md. Use for architectural decisions, conventions and gotchas.",
+            "description": "Create or append a structured note in 03_Memory/ and log it in DECISION_LOG.md. Use for architectural decisions, conventions and gotchas. Reuse the existing topic so the note grows by a section; do not retitle the same topic, which splinters the vault into near-duplicates.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -696,7 +871,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "remember",
-            "description": "Write a typed memory note. type=decision is the only one appended to DECISION_LOG.md; fact, convention, episode and gotcha stay in their own note. Use supersedes to replace an outdated note, which marks the old one superseded instead of deleting it.",
+            "description": "Write a typed memory note. type=decision is the only one appended to DECISION_LOG.md; fact, convention, episode and gotcha stay in their own note. Use supersedes to replace an outdated note, which marks the old one superseded instead of deleting it. Reuse the existing topic to append a section rather than creating a near-duplicate title.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -777,7 +952,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "whoami",
-            "description": "Which agent this hub session belongs to, from the AGENTOS_HUB_TOKEN AgentOS Studio put in your agentos-hub entry. A verified agent may claim, complete, delegate and remember as itself only; an unverified caller is read-only (fetch_pending_tasks, search_shared_memory, recall, project_brief, list_programs, get_program, whoami).",
+            "description": "Which agent this hub session belongs to, from the AGENTOS_HUB_TOKEN AgentOS Studio put in your agentos-hub entry. A verified agent may claim, complete, delegate and remember as itself only; an unverified caller is read-only (fetch_pending_tasks, list_tasks, search_shared_memory, recall, project_brief, list_programs, get_program, whoami).",
             "inputSchema": {"type": "object", "properties": {}}
         },
         {
@@ -1044,6 +1219,7 @@ mod tests {
                 "claim_task",
                 "complete_task",
                 "close_task",
+                "list_tasks",
                 "write_shared_memory",
                 "recall",
                 "remember",
@@ -1291,6 +1467,144 @@ mod tests {
             serde_json::from_str(who["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(w["agent"], "qoder");
         assert_eq!(w["verified"], true);
+        set_thread_caller(None);
+    }
+
+    fn delegate(v: &Vault, title: &str, project: &str) -> String {
+        v.delegate_task(DelegateArgs {
+            title: title.into(),
+            assigned_to: "qoder".into(),
+            creator: "test".into(),
+            project: project.into(),
+            context_files: Vec::new(),
+            instructions: "do it".into(),
+            priority: "high".into(),
+        })
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn list_tasks_reads_history_and_filters() {
+        let (_d, v) = vault();
+        let shipped = delegate(&v, "Ship the brief", "site");
+        v.claim_task(&shipped, "qoder").unwrap();
+        v.complete_task(&shipped, "qoder", "Landed the brief")
+            .unwrap();
+        let dropped = delegate(&v, "Drop the build", "site");
+        v.claim_task(&dropped, "qoder").unwrap();
+        v.close_task(
+            &dropped,
+            "qoder",
+            crate::vault::Close::Cancelled,
+            "superseded",
+        )
+        .unwrap();
+        let pending = delegate(&v, "Timelex work", "timelex");
+
+        set_thread_caller(Some(crate::hub_identity::Caller::known("qoder")));
+        let rows = |id: u64, args: Value| -> Vec<Value> {
+            let r = call(
+                &v,
+                id,
+                "tools/call",
+                json!({"name": "list_tasks", "arguments": args}),
+            );
+            assert_eq!(r["result"]["isError"], false, "{r}");
+            serde_json::from_str(r["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+        };
+
+        let done = rows(60, json!({"state": "completed"}));
+        assert_eq!(done.len(), 1);
+        assert_eq!(done[0]["id"], shipped.as_str());
+        assert!(done[0]["summary"]
+            .as_str()
+            .unwrap()
+            .contains("Landed the brief"));
+
+        let stopped = rows(61, json!({"state": "cancelled", "repo": "site"}));
+        assert_eq!(stopped.len(), 1);
+        assert_eq!(stopped[0]["id"], dropped.as_str());
+        assert!(stopped[0]["summary"]
+            .as_str()
+            .unwrap()
+            .contains("superseded"));
+        assert_eq!(stopped[0]["by"], "qoder");
+
+        let open = rows(62, json!({"state": "open"}));
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0]["id"], pending.as_str());
+        assert_eq!(open[0]["state"], "pending");
+
+        let search = rows(63, json!({"q": "brief"}));
+        assert_eq!(search.len(), 1);
+        assert_eq!(search[0]["id"], shipped.as_str());
+
+        assert!(rows(64, json!({"since": "2027-01-01"})).is_empty());
+        assert_eq!(rows(65, json!({"limit": 1})).len(), 1);
+
+        let bad = call(
+            &v,
+            66,
+            "tools/call",
+            json!({"name": "list_tasks", "arguments": {"state": "lost"}}),
+        );
+        assert_eq!(bad["result"]["isError"], true);
+        set_thread_caller(None);
+    }
+
+    #[test]
+    fn a_week_old_claim_is_flagged_stale_but_pending_never_is() {
+        let (_d, v) = vault();
+        v.delegate_task(DelegateArgs {
+            title: "Old claim".into(),
+            assigned_to: "qoder".into(),
+            creator: "test".into(),
+            project: "site".into(),
+            context_files: Vec::new(),
+            instructions: "do it".into(),
+            priority: "high".into(),
+        })
+        .unwrap();
+        v.claim_task("TASK-001", "qoder").unwrap();
+        v.delegate_task(DelegateArgs {
+            title: "Fresh lead".into(),
+            assigned_to: "qoder".into(),
+            creator: "test".into(),
+            project: "site".into(),
+            context_files: Vec::new(),
+            instructions: "do it".into(),
+            priority: "high".into(),
+        })
+        .unwrap();
+
+        let path = v.board().in_progress[0].path.clone();
+        let mut text = String::new();
+        for line in std::fs::read_to_string(&path).unwrap().lines() {
+            if line.starts_with("claimed_at:") {
+                text.push_str("claimed_at: '2020-01-01T00:00:00+00:00'");
+            } else {
+                text.push_str(line);
+            }
+            text.push('\n');
+        }
+        std::fs::write(&path, text).unwrap();
+
+        set_thread_caller(Some(crate::hub_identity::Caller::known("qoder")));
+        let r = call(
+            &v,
+            67,
+            "tools/call",
+            json!({"name": "fetch_pending_tasks", "arguments": {"agent_name": "qoder"}}),
+        );
+        let rows: Vec<Value> =
+            serde_json::from_str(r["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        let old = rows.iter().find(|t| t["id"] == "TASK-001").unwrap();
+        let fresh = rows.iter().find(|t| t["id"] == "TASK-002").unwrap();
+        assert_eq!(old["stale"], true);
+        assert_eq!(fresh["stale"], false);
         set_thread_caller(None);
     }
 
