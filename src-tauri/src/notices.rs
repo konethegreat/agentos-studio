@@ -30,6 +30,9 @@ const EVENT_WINDOW_SECS: i64 = 14 * 24 * 3600;
 const MAX_EVENTS: usize = 200;
 /// Refusals in the audit trail stay listed this long.
 const DENIED_WINDOW_SECS: i64 = 24 * 3600;
+/// Merge failures after which a finished mission is a notice: a conflicting pull request retries
+/// forever with growing waits, so three failures already mean it will not settle on its own.
+const MERGE_STUCK_ATTEMPTS: u32 = 3;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Notice {
@@ -39,7 +42,8 @@ pub struct Notice {
     pub entity_id: String,
     /// The source's repository, if it has one. Goals may span multiple repositories.
     pub repo: Option<String>,
-    /// question, goal_done, goal_failed, goal_plan, mission_blocked, mission_failed, review, connection
+    /// question, goal_done, goal_failed, goal_plan, goal_stalled, mission_blocked,
+    /// mission_failed, merge_stuck, review, connection
     pub kind: String,
     pub title: String,
     pub detail: String,
@@ -301,6 +305,99 @@ pub fn list_in(c: &Connection, now: i64) -> Result<Vec<Notice>> {
             open,
         });
     }
+    // A running goal whose every mission is idle because one is paused: automation skips the
+    // queued successors until the paused mission restarts, and nothing else raises this.
+    let mut q = c.prepare(
+        "SELECT g.id, g.updated_at,
+                (SELECT COUNT(*) FROM missions m WHERE m.goal_id = g.id AND m.status = 'paused'),
+                (SELECT COUNT(*) FROM missions m WHERE m.goal_id = g.id AND m.status = 'running'),
+                (SELECT MAX(m.updated_at) FROM missions m WHERE m.goal_id = g.id AND m.status = 'paused')
+         FROM goals g WHERE g.status = 'running'",
+    )?;
+    let mut stalled = Vec::new();
+    for r in q.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, i64>(1)?,
+            r.get::<_, i64>(2)?,
+            r.get::<_, i64>(3)?,
+            r.get::<_, Option<i64>>(4)?,
+        ))
+    })? {
+        let (id, updated, paused, running, paused_at) = r?;
+        if paused > 0 && running == 0 {
+            stalled.push((id, paused, paused_at.unwrap_or(updated)));
+        }
+    }
+    drop(q);
+    for (id, paused, at) in stalled {
+        let mut names = Vec::new();
+        let mut q = c.prepare(
+            "SELECT id FROM missions WHERE goal_id = ?1 AND status = 'paused' ORDER BY id LIMIT 4",
+        )?;
+        for r in q.query_map(params![id], |r| r.get::<_, String>(0))? {
+            names.push(r?);
+        }
+        drop(q);
+        out.push(Notice {
+            id: format!("goal_stalled.{id}.{at}"),
+            entity_id: id.clone(),
+            repo: None,
+            kind: "goal_stalled".into(),
+            title: format!("Goal {id} is stalled"),
+            detail: format!(
+                "Nothing is running and {paused} mission(s) stay paused ({}). Queued missions cannot start until you restart them.",
+                names.join(", ")
+            ),
+            view: "goals".into(),
+            at,
+            unread: at > read_until,
+            open: true,
+        });
+    }
+    // A finished mission whose pull request keeps failing to merge: the retry wait grows to a
+    // day and never asks for help, so the owner has to see the conflict.
+    let mut q = c.prepare(
+        "SELECT id, repo, updated_at FROM missions WHERE status = 'done' ORDER BY updated_at DESC",
+    )?;
+    let mut merges = Vec::new();
+    for r in q.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, i64>(2)?,
+        ))
+    })? {
+        let (id, repo, updated) = r?;
+        if store::kv_get(c, &crate::goal_loop::merge_key(&id))?.is_some() {
+            continue;
+        }
+        let Some(raw) = store::kv_get(c, &crate::goal_loop::merge_fail_key(&id))? else {
+            continue;
+        };
+        let (attempts, at, reason) = crate::goal_loop::parse_merge_fail(&raw);
+        if attempts >= MERGE_STUCK_ATTEMPTS {
+            merges.push((id, repo, updated, at.unwrap_or(updated), attempts, reason));
+        }
+    }
+    drop(q);
+    for (id, repo, _, at, attempts, reason) in merges {
+        out.push(Notice {
+            id: format!("merge_stuck.{id}.{at}"),
+            entity_id: id.clone(),
+            repo: Some(repo),
+            kind: "merge_stuck".into(),
+            title: format!("Mission {id} cannot merge"),
+            detail: format!(
+                "The automatic merge failed {attempts} times: {}. Open the mission to resolve it.",
+                short(&reason, 120)
+            ),
+            view: "mission".into(),
+            at,
+            unread: at > read_until,
+            open: true,
+        });
+    }
     // Subscriptions and keys Hermes is set to use that cannot run right now. A failure event is
     // its own notice; a lasting condition (signed out, plugin off) keeps one notice per
     // occurrence, so acknowledging it survives the five-minute health checks.
@@ -485,7 +582,9 @@ pub fn take_for_os_in(c: &Connection, now: i64) -> Result<Vec<Notice>> {
                         | "goal_done"
                         | "goal_failed"
                         | "goal_plan"
+                        | "goal_stalled"
                         | "mission_blocked"
+                        | "merge_stuck"
                         | "denied"
                         | "connector_failed"
                         | "capability_failed"
@@ -1083,5 +1182,106 @@ mod tests {
         // Refusals older than a day drop out.
         let later = list_in(&c, t + DENIED_WINDOW_SECS + 100).unwrap();
         assert!(later.iter().all(|n| n.kind != "denied"));
+    }
+
+    #[test]
+    fn a_running_goal_with_every_mission_paused_is_a_notice() {
+        let c = store::test_conn();
+        let t = 1_800_000_000;
+        c.execute(
+            "INSERT INTO goals (id, outcome, status, created_at, updated_at)
+             VALUES ('G-010', 'Ship release', 'running', ?1, ?1)",
+            params![t],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO missions (id, repo, goal, role, status, goal_id, created_at, updated_at)
+             VALUES ('M-010', 'r', 'First', 'implementer', 'paused', 'G-010', ?1, ?1),
+                    ('M-011', 'r', 'Second', 'implementer', 'queued', 'G-010', ?2, ?2)",
+            params![t, t + 30],
+        )
+        .unwrap();
+        let notices = list_in(&c, t + 100).unwrap();
+        let stalled: Vec<_> = notices
+            .iter()
+            .filter(|n| n.kind == "goal_stalled")
+            .collect();
+        assert_eq!(stalled.len(), 1);
+        assert_eq!(stalled[0].entity_id, "G-010");
+        assert_eq!(stalled[0].view, "goals");
+        assert!(stalled[0].open && stalled[0].unread);
+        assert!(stalled[0].detail.contains("M-010"));
+        assert_eq!(stalled[0].at, t);
+    }
+
+    #[test]
+    fn a_paused_mission_only_alerts_when_no_mission_is_running() {
+        let c = store::test_conn();
+        let t = 1_800_000_000;
+        c.execute(
+            "INSERT INTO goals (id, outcome, status, created_at, updated_at) VALUES
+             ('G-011', 'Busy goal', 'running', ?1, ?1),
+             ('G-012', 'Paused goal', 'paused', ?1, ?1)",
+            params![t],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO missions (id, repo, goal, role, status, goal_id, created_at, updated_at) VALUES
+             ('M-012', 'r', 'Running', 'implementer', 'running', 'G-011', ?1, ?1),
+             ('M-013', 'r', 'Paused', 'implementer', 'paused', 'G-011', ?1, ?1),
+             ('M-014', 'r', 'Paused too', 'implementer', 'paused', 'G-012', ?1, ?1)",
+            params![t],
+        )
+        .unwrap();
+        let notices = list_in(&c, t + 10).unwrap();
+        assert!(notices.iter().all(|n| n.kind != "goal_stalled"));
+    }
+
+    #[test]
+    fn a_done_mission_whose_merge_keeps_failing_is_a_notice() {
+        let c = store::test_conn();
+        let t = 1_800_000_000;
+        c.execute(
+            "INSERT INTO missions (id, repo, goal, role, status, created_at, updated_at)
+             VALUES ('M-020', 'r', 'Fix CI', 'implementer', 'done', ?1, ?1)",
+            params![t],
+        )
+        .unwrap();
+        store::kv_set(
+            &c,
+            &crate::goal_loop::merge_fail_key("M-020"),
+            &format!("3:{}:pull request is conflicting", t + 50),
+        )
+        .unwrap();
+        let notices = list_in(&c, t + 100).unwrap();
+        let stuck: Vec<_> = notices.iter().filter(|n| n.kind == "merge_stuck").collect();
+        assert_eq!(stuck.len(), 1);
+        assert_eq!(stuck[0].entity_id, "M-020");
+        assert_eq!(stuck[0].view, "mission");
+        assert!(stuck[0].detail.contains("conflicting"));
+        assert_eq!(stuck[0].at, t + 50);
+        assert!(stuck[0].open && stuck[0].unread);
+
+        store::kv_set(
+            &c,
+            &crate::goal_loop::merge_fail_key("M-020"),
+            &format!("2:{}:pull request is conflicting", t + 50),
+        )
+        .unwrap();
+        assert!(list_in(&c, t + 100)
+            .unwrap()
+            .iter()
+            .all(|n| n.kind != "merge_stuck"));
+        store::kv_set(&c, &crate::goal_loop::merge_key("M-020"), "merged:1").unwrap();
+        store::kv_set(
+            &c,
+            &crate::goal_loop::merge_fail_key("M-020"),
+            &format!("4:{}:pull request is conflicting", t + 60),
+        )
+        .unwrap();
+        assert!(list_in(&c, t + 100)
+            .unwrap()
+            .iter()
+            .all(|n| n.kind != "merge_stuck"));
     }
 }
