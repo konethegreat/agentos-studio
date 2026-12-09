@@ -514,7 +514,7 @@ The first release of the Beyond roadmap (docs/BEYOND.md): a fleet that does not 
 
 - **Set up everything.** One button on Setup installs every missing tool after a single admin prompt (winget on Windows, Homebrew on macOS, pkexec on Linux), then Hermes, the vault and the hub, then opens the sign-ins. See [docs/ONE-CLICK-SETUP.md](docs/ONE-CLICK-SETUP.md).
 - **More apps.** Claude Desktop, Cursor, VS Code, Windsurf and Codex get the hub, read-only, and follow every update.
-- **Notifications.** A bell lists every question, finished goal, blocked mission and review, each linking to its screen, with Windows alerts you can switch off. Rail badges now say what they count.
+- **Notifications.** A bell lists every question, finished goal, blocked mission and review, plus a running goal whose missions are all paused and a finished mission whose merge keeps failing, each linking to its screen, with Windows alerts you can switch off. Rail badges now say what they count.
 - **Fix.** `hermes verify` never runs in your own checkout (#117).
 
 ## What is new in 1.0.0
