@@ -49,8 +49,16 @@ It is written to the vault, mirrored to Notion and sent to your phone when a mes
 **Escalation.** A question Studio asks you, used only for the listed exceptions such as a passed
 budget or a second rejection. Everything else is reported in the digest instead.
 
+**Fallback chain.** The ordered provider list Hermes uses when the primary model fails, built only
+from lanes the canary proves healthy and settings you allowed. Studio shows each step and which one
+won; see [Self-healing](SELF-HEALING.md).
+
 **Fleet.** Every agent and local repository under one vault and one hub. Fleet pause stops new work
 starts everywhere; work already running finishes.
+
+**Fleet doctor.** The read-only check behind Today's warnings. It replays recorded state to flag
+stalled missions, routed recovery for blocked model failures, and opted-in repositories with no
+current work. It never starts, stops or retries anything itself; see [Self-healing](SELF-HEALING.md).
 
 **Goal.** Your outcome in one sentence plus its repositories, definition of done, budget, deadline
 and autonomy level. Studio plans a goal into missions and reports when the checks pass. See
@@ -98,6 +106,10 @@ decisions, conventions, gotchas and outcomes.
 
 **Skill.** A reusable procedure stored in the vault. Skills can come from successful missions, so
 the fleet gets better at repeated work.
+
+**Today verdict.** One card on Today for a mission with no state change for six hours. It states
+the recorded facts, a likely cause and the check to run next, and never claims a heartbeat or PR
+check that did not happen. See [Self-healing](SELF-HEALING.md).
 
 **Vault.** A folder of Markdown notes every agent can read: the shared brain. It holds the task
 queue under `02_Agent_Bus`, memory under `03_Memory`, projects under `01_Projects` and the
