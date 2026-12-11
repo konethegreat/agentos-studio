@@ -1279,3 +1279,13 @@ pub fn fleet_doctor_status() -> Option<crate::fleet_doctor::FleetDoctorReport> {
 pub async fn fleet_doctor_run_now() -> CmdResult<crate::fleet_doctor::FleetDoctorReport> {
     blocking(|| Ok(crate::fleet_doctor::run_now())).await
 }
+
+#[tauri::command]
+pub fn env_repair_status() -> Option<crate::env_repair::Report> {
+    crate::env_repair::status()
+}
+
+#[tauri::command]
+pub async fn env_repair_run_now() -> CmdResult<crate::env_repair::Report> {
+    blocking(|| Ok(crate::env_repair::run_now())).await
+}
