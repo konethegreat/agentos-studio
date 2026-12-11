@@ -337,6 +337,53 @@ pub fn judge(
     }
 }
 
+/// A live canary answer on any lane of this provider, if one is recent enough to trust. The
+/// pooled sign-in state can be unknown while the provider demonstrably answers; the canary is
+/// the evidence that settles it.
+fn canary_evidence(provider: &str, now: i64) -> Option<(i64, f64)> {
+    let c = crate::store::open().ok()?;
+    let mut stmt = c.prepare("SELECT value FROM kv WHERE key LIKE ?1").ok()?;
+    let mut rows = stmt.query([format!("canary.lane.{provider}|%")]).ok()?;
+    let mut best: Option<(i64, f64)> = None;
+    while let Ok(Some(row)) = rows.next() {
+        let Ok(raw) = row.get::<_, String>(0) else {
+            continue;
+        };
+        let Ok(s) = serde_json::from_str::<crate::canary::LaneState>(&raw) else {
+            continue;
+        };
+        if s.at <= 0
+            || s.closed
+            || s.skipped
+            || s.fails > 0
+            || crate::canary::is_failure(&s.outcome)
+            || now - s.at > crate::canary::EVERY_SECS * 2
+        {
+            continue;
+        }
+        if best.map_or(true, |(at, _)| s.at > at) {
+            best = Some((s.at, s.secs));
+        }
+    }
+    best
+}
+
+/// Let a live answer stand in for an unknown sign-in state. Pure.
+pub fn apply_canary(h: &mut Health, evidence: Option<(i64, f64)>, now: i64) {
+    if h.state != "not_set_up" || h.signed_in.is_some() {
+        return;
+    }
+    let Some((at, secs)) = evidence else {
+        return;
+    };
+    let mins = ((now - at).max(0) / 60).max(1);
+    h.state = "ok".into();
+    h.since = Some(at);
+    h.detail = format!(
+        "Answered a live check {mins} min ago, so it works even though the sign-in state is unknown ({secs:.0} s)"
+    );
+}
+
 /// The advice line: work stops on one failure when nothing else is in the chain. Pure.
 pub fn advice(active: Option<&str>, fallbacks: &[String], providers: &[Health]) -> Option<String> {
     let active = active?;
@@ -414,7 +461,11 @@ pub fn check(now: i64) -> Report {
             let (signed, enabled) = h.join().unwrap_or((None, None));
             let last = fails.iter().rev().find(|f| f.provider == k.id).cloned();
             let in_use = active.as_deref() == Some(k.id) || fallbacks.iter().any(|f| f == k.id);
-            judge(k, in_use, signed, enabled, last, now)
+            let mut h = judge(k, in_use, signed, enabled, last, now);
+            if signed.is_none() {
+                apply_canary(&mut h, canary_evidence(k.id, now), now);
+            }
+            h
         })
         .collect();
     let advice = advice(active.as_deref(), &fallbacks, &providers);
@@ -873,6 +924,28 @@ mod tests {
             ),
             ["openrouter"]
         );
+    }
+
+    #[test]
+    fn a_live_canary_answer_replaces_an_unknown_sign_in_state() {
+        let now = 1_800_000_000;
+        let mut h = judge(&KNOWN[0], true, None, Some(true), None, now);
+        assert_eq!(h.state, "not_set_up");
+        apply_canary(&mut h, Some((now - 190, 53.0)), now);
+        assert_eq!(h.state, "ok");
+        assert_eq!(h.since, Some(now - 190));
+        assert!(h.detail.contains("53 s"), "{}", h.detail);
+    }
+
+    #[test]
+    fn a_live_canary_answer_never_masks_a_known_sign_out() {
+        let now = 1_800_000_000;
+        let mut h = judge(&KNOWN[0], true, Some(false), Some(true), None, now);
+        apply_canary(&mut h, Some((now - 60, 4.0)), now);
+        assert_eq!(h.state, "signed_out");
+        let mut none = judge(&KNOWN[0], true, None, Some(true), None, now);
+        apply_canary(&mut none, None, now);
+        assert_eq!(none.state, "not_set_up");
     }
 
     #[test]
