@@ -884,6 +884,8 @@ Every update is recorded first, under `%APPDATA%\agentos-studio\backups` (or the
 
 Studio copies built from source (running out of `target\release`) are not replaced by an installer; the card says to pull and rebuild instead. Agents do not run the app exe itself: their `agentos-hub` registration points at a versioned copy (see MCP and Providers), so an installed app updates in place.
 
+Some update state lives outside Studio. A crashed Hermes updater leaves a `.hermes-update-in-progress.<pid>.<hash>.tmp` lease in the Hermes home that blocks every later update, and the Antigravity IDE can hold a plugin folder open so its installer fails with Access is denied while its record still names the old version. A five-minute pass repairs both: it quarantines a lease whose process is gone or whose expiry passed, keeping the long-lived `.lock` and the `backups/hermes-markers` copy intact, and it aligns each IDE plugin's record and files with the newest cached package only after the old folder renames aside, so a folder the IDE holds is left untouched and retried later. Repairs raise one notice and an OS alert; the last report is on Diagnostics.
+
 ## Safety
 
 **Safety** lists every sensitive action with a policy of **allow**, **ask** or **deny**: merging, reviewing and creating PRs, creating, commenting on and closing issues, re-running workflows, installing updates and rollbacks, deleting workspaces and folders, linking Hermes projects, deleting Hermes sessions, running a capability pack's hooks, commands or MCP servers, and writing the skill bridge folder into Hermes' config. The same view sets MCP tool permissions at three scopes, resolved repo > agent > global: one policy for every agent (global), one per agent (`qoder`, `claude-code`, ...) and one per project, applied inside the agentos-hub server. A denied tool disappears from an agent's tool list and is refused with the scope that decided it. Safety also shows **Unattended runs**: the environment a mission worker inherits, one row per guarantee, and which guarantees the Rust core enforces and which wait on Hermes. The check runs in the Rust core before the action, so it covers buttons, chat commands and the palette alike. **Ask** shows an approval prompt that says exactly what will run; ticking "Always allow" switches that action to allow. Every guarded action, its outcome and policy changes are written to the audit log, which is searchable in the same view.
@@ -997,6 +999,7 @@ src-tauri/src/
   cli_runner.rs           One-shot command runner
   pty.rs                  Real terminals (portable-pty) with replayable scrollback
   updates.rs              Version checks, changelogs, backups, updates and rollback
+  env_repair.rs           Five-minute repair of update state outside Studio: stale Hermes update leases and Antigravity IDE plugin drift
   org.rs                  Workspaces, folders, chat placement, tags, attachments, Hermes projects
   github.rs               gh wrappers for repos, PRs, issues, Actions, branches, commits
   permissions.rs          Permission policies, approval guard, audit log

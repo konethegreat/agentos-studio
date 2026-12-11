@@ -37,6 +37,7 @@ pub mod constitution_gate;
 pub mod context_ledger;
 pub mod council;
 pub mod digest;
+pub mod env_repair;
 pub mod escalation;
 pub mod eval;
 pub mod explorer;
@@ -282,6 +283,32 @@ pub fn run_gui() {
                     std::thread::sleep(Duration::from_secs(updates::next_check_secs(&report)));
                 }
             });
+            // Environment repair: every five minutes, quarantine stale Hermes update leases
+            // (a crashed updater leaves them behind and blocks every later update) and finish
+            // Antigravity IDE plugin upgrades the IDE could not complete. Only repaired or
+            // undecidable outcomes notify; a repair the IDE currently blocks stays quiet until
+            // it succeeds.
+            let rep = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(120));
+                loop {
+                    let report = env_repair::run_now();
+                    if report.repaired + report.needs_you > 0 {
+                        use tauri_plugin_notification::NotificationExt;
+                        let _ = rep
+                            .notification()
+                            .builder()
+                            .title("External update state")
+                            .body(env_repair::notify_body(&report))
+                            .show();
+                    }
+                    // Emit even a clean pass: Diagnostics shows what the last pass found.
+                    if rep.emit(env_repair::EV_REPAIR, &report).is_err() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_secs(env_repair::INTERVAL_SECS));
+                }
+            });
             // Offline mode: every 60 seconds, probe the network, pin one local model while it is
             // gone and put the previous provider back when it returns. The banner and the status
             // bar read the event, so nothing in the UI polls for this.
@@ -455,6 +482,8 @@ pub fn run_gui() {
             ops::fleet_report_send_now,
             ops::fleet_doctor_status,
             ops::fleet_doctor_run_now,
+            ops::env_repair_status,
+            ops::env_repair_run_now,
             ops::autostart_get,
             ops::autostart_set,
             ops::playbook_learned,

@@ -156,6 +156,14 @@ Studio can write to it.
 - **Source builds.** A copy running from `target/release` or `target/debug` is told not to update in
   place. Use the build commands in the README so the hub path registered with your agents does not
   change.
+- **Hermes says an update is already in progress.** A crashed updater left a
+  `.hermes-update-in-progress.<pid>.<hash>.tmp` lease in the Hermes home. Studio's environment
+  repair quarantines a lease whose process is gone or whose expiry passed within five minutes and
+  records a notice. A marker written by a live process is left alone.
+- **An Antigravity IDE plugin upgrade keeps failing with Access is denied.** The IDE holds the
+  plugin folder while it runs. Studio finishes the upgrade from the marketplace cache on the
+  first five-minute pass after the IDE closes, and corrects a stale `installedFrom.version` record
+  that would otherwise retry the upgrade forever.
 
 ## Studio crashed last time
 

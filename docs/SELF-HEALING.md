@@ -30,6 +30,7 @@ Owner: Kone Tshivhinda, K-ONE IT SOLUTIONS. Written 2026-11-17 from the live fle
 | S4 | Troubleshooter agent for what rules cannot fix | 2.3.0 |
 | S5 | Daily fleet health report | 2.3.0 |
 | S6 | Dependency outages: probe, hold, replay | 2.8.0 |
+| S7 | External update state: stale Hermes leases, IDE plugin drift | unreleased |
 
 ## S0: Honest health and the first repairs (2.0.1)
 
@@ -175,6 +176,37 @@ while it is on nothing that calls `gh` starts, so a repaired sign-in was never n
 - Covered by `recovery::tests`: outage recorded once, probe success lifts the hold, probe failure
   keeps it and waits for its interval, replay of a goal and a standalone mission, per-outage
   repeat guard, the mission-budget hold, the network class, and the silent pass.
+
+## S7: External update state (unreleased)
+
+On 2026-12-11 a crashed Hermes updater left `.hermes-update-in-progress.10224.b28ef1f0.tmp`
+behind, and every later update refused to start while it existed. The same day the Antigravity
+IDE could not finish one plugin upgrade on Windows: it renames the plugin folder aside, the
+running IDE holds files inside it, the rename fails with Access is denied, and the installer
+retries on every launch because `config.json` still records the old version. Both failures lived
+outside `studio.db`, so nothing in Studio could see or fix them.
+
+- [x] S7.1 A five-minute pass (`env_repair::run_now`, `env_repair::sweep_markers`) quarantines a
+  marker whose pid is gone or whose expiry passed, into `backups/hermes-markers`; the long-lived
+  `.lock` is never touched, and a marker that cannot be parsed is reported once it is an hour old
+  instead of being deleted.
+- [x] S7.2 The same pass reconciles Antigravity IDE plugins (`env_repair::plugin_drifts`,
+  `env_repair::reconcile_plugins`): the install is compared with the newest cached package and
+  with the `installedFrom.version` record. A stale record is corrected in place. A newer cached
+  package is installed only after the old folder renames aside, so a folder the IDE holds is
+  deferred untouched; a failed copy restores the old folder, and the previous install is kept
+  under `backups/ide-plugins`.
+- [x] S7.3 Repairs and undecidable files raise one coalesced notice (`env_repair.outcome`) and an
+  OS alert; a repair the IDE currently blocks stays quiet until it can run. The last report is in
+  kv `repair.last_report` and behind `env_repair_status` / `env_repair_run_now`.
+- [x] S7.4 An unknown sign-in state no longer reads as "Not set up" while the canary is answering
+  on that provider: a successful lane probe in the last hour sets the provider to ok with the
+  probe time (`provider_health::apply_canary`).
+- Covered by `env_repair::tests`: the real marker shape, dead and expired leases, a young
+  unreadable marker left alone, drift against a newer cached package, record-only repair,
+  idempotence, a clean tree, and a Windows folder held with no share mode deferred without
+  damage; `provider_health::tests` covers the canary override and that it never masks a known
+  sign-out.
 
 ## What this roadmap will not do
 

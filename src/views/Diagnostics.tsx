@@ -1,6 +1,6 @@
 import { AlertTriangle, Check, CircleDot, FileText, FolderOpen, Loader2, Play, Wrench, X } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { api, errorText, type BootReport, type BootStep } from "../lib/api";
+import { api, errorText, events, type BootReport, type BootStep, type EnvRepairReport } from "../lib/api";
 import { useToast } from "../components/Toasts";
 import { Badge, Button, Card, Empty } from "../components/ui";
 
@@ -10,6 +10,17 @@ const TONE: Record<string, { icon: ReactNode; text: string; badge: string }> = {
   warn: { icon: <AlertTriangle className="size-3.5" />, text: "text-amber-300", badge: "bg-amber-500/10 text-amber-300 ring-amber-500/25" },
   failed: { icon: <X className="size-3.5" />, text: "text-red-300", badge: "bg-red-500/10 text-red-300 ring-red-500/25" },
   skipped: { icon: <CircleDot className="size-3.5" />, text: "text-slate-500", badge: "bg-white/5 text-slate-400 ring-white/10" },
+};
+
+const REPAIR_BADGE: Record<string, string> = {
+  repaired: TONE.repaired.badge,
+  deferred: TONE.warn.badge,
+  needs_you: TONE.failed.badge,
+};
+
+const AREA_LABEL: Record<string, string> = {
+  "hermes-marker": "Hermes update lease",
+  "ide-plugin": "Antigravity plugin",
 };
 
 /**
@@ -24,6 +35,8 @@ export function Diagnostics({ onFix }: { onFix: (view: string) => void }) {
   const [log, setLog] = useState<string>("");
   const [logQuery, setLogQuery] = useState("");
   const [loadingLog, setLoadingLog] = useState(false);
+  const [repair, setRepair] = useState<EnvRepairReport | null>(null);
+  const [repairing, setRepairing] = useState(false);
 
   const loadLog = useCallback(
     async (name: "boot.log" | "crash.log") => {
@@ -41,8 +54,22 @@ export function Diagnostics({ onFix }: { onFix: (view: string) => void }) {
 
   useEffect(() => {
     void api.bootSnapshot().then(setReport).catch((e) => toast("error", errorText(e)));
+    void api.envRepairStatus().then(setRepair).catch((e) => toast("error", errorText(e)));
     void loadLog("boot.log");
   }, [loadLog, toast]);
+
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    let gone = false;
+    void events.envRepair(setRepair).then((un) => {
+      if (gone) un();
+      else stop = un;
+    });
+    return () => {
+      gone = true;
+      stop?.();
+    };
+  }, []);
 
   async function rerun() {
     setRunning(true);
@@ -63,6 +90,19 @@ export function Diagnostics({ onFix }: { onFix: (view: string) => void }) {
       toast("ok", `Opened ${await api.bootOpenLogs()}`);
     } catch (e) {
       toast("error", errorText(e));
+    }
+  }
+
+  async function repairNow() {
+    setRepairing(true);
+    try {
+      const r = await api.envRepairRunNow();
+      setRepair(r);
+      toast(r.needsYou > 0 ? "error" : r.repaired > 0 ? "ok" : "info", `Repair pass: ${r.repaired} repaired, ${r.deferred} waiting, ${r.needsYou} need a decision`);
+    } catch (e) {
+      toast("error", errorText(e));
+    } finally {
+      setRepairing(false);
     }
   }
 
@@ -155,6 +195,49 @@ export function Diagnostics({ onFix }: { onFix: (view: string) => void }) {
             )}
           </>
         )}
+
+        <Card className="mb-4 overflow-hidden">
+          <div className="flex items-center gap-3 border-b border-line px-5 py-2.5">
+            <div className="min-w-0 flex-1">
+              <div className="text-label font-semibold uppercase tracking-wide text-slate-500">External update state</div>
+              <div className="mt-0.5 text-small text-slate-500">
+                {repair
+                  ? `Checked ${new Date(repair.at * 1000).toLocaleString()}`
+                  : "Stale Hermes update leases and Antigravity plugin drift. Runs every five minutes."}
+              </div>
+            </div>
+            {repair && (
+              <div className="flex flex-wrap gap-1.5">
+                <Badge className={TONE.repaired.badge}>{repair.repaired} repaired</Badge>
+                {repair.deferred > 0 && <Badge className={TONE.warn.badge}>{repair.deferred} waiting</Badge>}
+                {repair.needsYou > 0 && <Badge className={TONE.failed.badge}>{repair.needsYou} need a decision</Badge>}
+              </div>
+            )}
+            <Button size="sm" variant="ghost" onClick={() => void repairNow()} busy={repairing} icon={<Wrench className="size-3.5" />}>
+              Repair now
+            </Button>
+          </div>
+          {repair && repair.items.length > 0 ? (
+            <div className="divide-y divide-line/60">
+              {repair.items.map((item) => (
+                <div key={`${item.area}:${item.target}`} className="flex items-start gap-3 px-5 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-body text-slate-200">{AREA_LABEL[item.area] ?? item.area}</span>
+                      <span className="font-mono text-label text-slate-400">{item.target}</span>
+                      <Badge className={REPAIR_BADGE[item.state] ?? TONE.skipped.badge}>{item.state.replace("_", " ")}</Badge>
+                    </div>
+                    <div className="mt-0.5 break-words text-small leading-relaxed text-slate-500">{item.detail}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="px-5 py-3 text-small text-slate-500">
+              {repair ? "Nothing to repair: no stale leases and every plugin record matches its files." : "No repair pass yet."}
+            </div>
+          )}
+        </Card>
 
         <Card className="overflow-hidden">
           <div className="flex items-center gap-2 border-b border-line px-4 py-2">
