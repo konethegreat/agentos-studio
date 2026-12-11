@@ -349,12 +349,20 @@ pub fn reconcile_plugins(gemini: &Path, backups: &Path, now: i64) -> Vec<Item> {
             }
             if let Err(e) = copy_dir(&cached_dir, &target) {
                 let _ = fs::remove_dir_all(&target);
-                let _ = fs::rename(&aside, &target);
+                let restored = fs::rename(&aside, &target).is_ok();
+                let detail = if restored {
+                    format!("copy of {cached} failed, old install restored: {e}")
+                } else {
+                    format!(
+                        "copy of {cached} failed and the old install could not be restored; it stays at {}: {e}",
+                        aside.display()
+                    )
+                };
                 items.push(Item {
                     area: "ide-plugin".into(),
                     target: drift.name.clone(),
                     state: "needs_you".into(),
-                    detail: format!("copy of {cached} failed, old install restored: {e}"),
+                    detail,
                 });
                 continue;
             }
@@ -492,7 +500,7 @@ pub fn run_now() -> Report {
     if let Ok(mut cell) = last_cell().lock() {
         *cell = Some(report.clone());
     }
-    if !report.items.is_empty() {
+    if report.repaired + report.needs_you > 0 {
         crate::notices::record_event(
             "env_repair.outcome",
             "repair",

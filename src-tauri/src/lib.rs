@@ -293,19 +293,18 @@ pub fn run_gui() {
                 std::thread::sleep(Duration::from_secs(120));
                 loop {
                     let report = env_repair::run_now();
-                    if !report.items.is_empty() {
-                        if report.repaired + report.needs_you > 0 {
-                            use tauri_plugin_notification::NotificationExt;
-                            let _ = rep
-                                .notification()
-                                .builder()
-                                .title("External update state")
-                                .body(env_repair::notify_body(&report))
-                                .show();
-                        }
-                        if rep.emit(env_repair::EV_REPAIR, &report).is_err() {
-                            break;
-                        }
+                    if report.repaired + report.needs_you > 0 {
+                        use tauri_plugin_notification::NotificationExt;
+                        let _ = rep
+                            .notification()
+                            .builder()
+                            .title("External update state")
+                            .body(env_repair::notify_body(&report))
+                            .show();
+                    }
+                    // Emit even a clean pass: Diagnostics shows what the last pass found.
+                    if rep.emit(env_repair::EV_REPAIR, &report).is_err() {
+                        break;
                     }
                     std::thread::sleep(Duration::from_secs(env_repair::INTERVAL_SECS));
                 }
