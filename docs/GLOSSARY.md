@@ -56,6 +56,10 @@ won; see [Self-healing](SELF-HEALING.md).
 **Fleet.** Every agent and local repository under one vault and one hub. Fleet pause stops new work
 starts everywhere; work already running finishes.
 
+**Environment repair.** The five-minute background pass that fixes update state living outside
+Studio: it quarantines stale Hermes update markers and finishes Antigravity IDE plugin upgrades
+that the running IDE blocked, never touching a folder the IDE holds. See [Self-healing](SELF-HEALING.md).
+
 **Fleet doctor.** The read-only check behind Today's warnings. It replays recorded state to flag
 stalled missions, routed recovery for blocked model failures, and opted-in repositories with no
 current work. It never starts, stops or retries anything itself; see [Self-healing](SELF-HEALING.md).
