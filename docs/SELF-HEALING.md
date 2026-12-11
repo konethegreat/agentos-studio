@@ -30,7 +30,7 @@ Owner: Kone Tshivhinda, K-ONE IT SOLUTIONS. Written 2026-11-17 from the live fle
 | S4 | Troubleshooter agent for what rules cannot fix | 2.3.0 |
 | S5 | Daily fleet health report | 2.3.0 |
 | S6 | Dependency outages: probe, hold, replay | 2.8.0 |
-| S7 | External update state: stale Hermes leases, IDE plugin drift | unreleased |
+| S7 | External update state: stale Hermes leases, IDE plugin drift | 2.12.0 |
 
 ## S0: Honest health and the first repairs (2.0.1)
 
@@ -177,7 +177,7 @@ while it is on nothing that calls `gh` starts, so a repaired sign-in was never n
   keeps it and waits for its interval, replay of a goal and a standalone mission, per-outage
   repeat guard, the mission-budget hold, the network class, and the silent pass.
 
-## S7: External update state (unreleased)
+## S7: External update state (2.12.0)
 
 On 2026-12-11 a crashed Hermes updater left `.hermes-update-in-progress.10224.b28ef1f0.tmp`
 behind, and every later update refused to start while it existed. The same day the Antigravity

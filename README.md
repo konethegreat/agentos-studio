@@ -37,6 +37,15 @@ Wiring a multi-agent setup by hand means hours of `PATH` fixes, CLI installs, OA
 - **Public APIs catalog.** The public-apis list (about 2,700 APIs across 50 categories) is fetched once from GitHub, cached on disk and searchable in Code > Public APIs and by agents through the `search_public_apis` hub tool: filter by category, auth and HTTPS, then copy a ready prompt for any entry. [docs/PUBLIC-APIS.md](docs/PUBLIC-APIS.md).
 - **Agent Bus, fleet manager and constitution studio.** The live queue board over your vault with mission search, status filters and a waiting line that names the reason a mission has not started, rule sync for every local repository, and one-click broadcast of your agent constitution, all from v0.1.
 
+## What is new in 2.12.0
+
+Update state outside Studio now repairs itself, and a live canary answer counts as a sign-in.
+
+- **Five-minute repair pass.** Studio scans for two failures it used to leave to you: Hermes update leases left behind by a killed install (`.hermes-update-in-progress.<pid>.<hash>.tmp`), and Antigravity IDE plugins whose recorded version no longer matches the files on disk. Dead or expired leases are quarantined under `backups/hermes-markers`, keeping the long-lived `.lock`; a drifted plugin is reinstalled from the marketplace cache and its record corrected. The pass starts 120 seconds after launch and repeats every five minutes.
+- **Visible in Diagnostics.** A new External update state card lists every outcome (repaired, waiting, needs a decision) with the file or plugin it touched, updates live through an `agentos://env-repair` event, and offers Repair now. A pass that repaired something raises one coalesced notice and an OS notification; a clean pass stays quiet.
+- **Waiting is reported, never silent.** A plugin folder Windows will not release is retried next pass and shown as waiting. A failed copy puts the old install back, and says so plainly when it cannot.
+- **A live canary counts as a sign-in.** When a provider's stored state is unknown but its canary is answering inside the trust window, the health check reads it as signed in with canary evidence instead of "Not set up". A known sign-out is never masked.
+
 ## What is new in 2.11.0
 
 The Agent Bus records what happened, and a dead claim can no longer pass as active work.
