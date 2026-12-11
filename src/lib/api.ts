@@ -243,6 +243,21 @@ export type FleetDoctorReport = {
   lastError: string | null;
 };
 
+export type EnvRepairItem = {
+  area: string;
+  target: string;
+  state: string;
+  detail: string;
+};
+
+export type EnvRepairReport = {
+  at: number;
+  items: EnvRepairItem[];
+  repaired: number;
+  deferred: number;
+  needsYou: number;
+};
+
 export interface AutoFixEntry {
   at: number;
   provider: string;
@@ -1559,6 +1574,8 @@ export const api = {
   fleetReportSendNow: () => invoke<DailyFleetReport>("fleet_report_send_now"),
   fleetDoctorStatus: () => invoke<FleetDoctorReport | null>("fleet_doctor_status"),
   fleetDoctorRunNow: () => invoke<FleetDoctorReport>("fleet_doctor_run_now"),
+  envRepairStatus: () => invoke<EnvRepairReport | null>("env_repair_status"),
+  envRepairRunNow: () => invoke<EnvRepairReport>("env_repair_run_now"),
   autostartGet: () => invoke<boolean>("autostart_get"),
   autostartSet: (enabled: boolean) => invoke<boolean>("autostart_set", { enabled }),
   playbookLearned: (hours = 24) => invoke<Learned[]>("playbook_learned", { hours }),
@@ -1810,6 +1827,8 @@ export const events = {
   chat: (cb: (e: ChatEvent) => void): Promise<UnlistenFn> => listen<ChatEvent>("agentos://chat-event", (e) => cb(e.payload)),
   cli: (cb: (e: CliLine) => void): Promise<UnlistenFn> => listen<CliLine>("agentos://cli-output", (e) => cb(e.payload)),
   boot: (cb: (p: BootProgress) => void): Promise<UnlistenFn> => listen<BootProgress>("agentos://boot", (e) => cb(e.payload)),
+  envRepair: (cb: (r: EnvRepairReport) => void): Promise<UnlistenFn> =>
+    listen<EnvRepairReport>("agentos://env-repair", (e) => cb(e.payload)),
 };
 
 export function errorText(e: unknown): string {
