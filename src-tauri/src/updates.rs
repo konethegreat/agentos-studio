@@ -2137,7 +2137,10 @@ mod tests {
 
         p.latest = Some("2.14.0".into());
         decorate(&c, &mut p);
-        assert_eq!(p.snoozed_until, None, "a newer release must not inherit an older snooze");
+        assert_eq!(
+            p.snoozed_until, None,
+            "a newer release must not inherit an older snooze"
+        );
         assert!(p.alert);
         assert!(store::kv_get(&c, "update.snooze.studio").unwrap().is_none());
     }
@@ -2159,7 +2162,10 @@ mod tests {
         let future = store::now() + 3600;
         store::kv_set(&c, "update.snooze.studio", &future.to_string()).unwrap();
         decorate(&c, &mut p);
-        assert_eq!(p.snoozed_until, None, "a bare timestamp carries no version, so it cannot silence anything");
+        assert_eq!(
+            p.snoozed_until, None,
+            "a bare timestamp carries no version, so it cannot silence anything"
+        );
         assert!(p.alert);
         assert!(store::kv_get(&c, "update.snooze.studio").unwrap().is_none());
     }
@@ -2179,7 +2185,10 @@ mod tests {
     #[test]
     fn the_snooze_write_path_reads_the_checked_version_from_the_report() {
         let report = r#"[{"product":"studio","latest":"2.13.0"},{"product":"hub","latest":null}]"#;
-        assert_eq!(latest_in_report(report, "studio").as_deref(), Some("2.13.0"));
+        assert_eq!(
+            latest_in_report(report, "studio").as_deref(),
+            Some("2.13.0")
+        );
         assert_eq!(latest_in_report(report, "hub"), None);
         assert_eq!(latest_in_report(report, "missing"), None);
         assert_eq!(latest_in_report("not json", "studio"), None);
