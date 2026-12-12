@@ -11,6 +11,11 @@
 //! No heartbeat for 15 minutes (two minutes when the worker process is gone): one automatic retry,
 //! then `blocked`. The retry count lives in kv `mission.retries.<id>` and the time of the last
 //! retry in `mission.beat.<id>`, so a retried mission gets a fresh 15 minutes.
+//!
+//! Heartbeat time alone cannot see a loop: Hermes' decomposer respawns a task that keeps ending
+//! blocked, and every respawn is fresh activity while nothing changes. A task whose last runs all
+//! ended `blocked` with the same wall is therefore halted and its mission blocked with that wall
+//! (`repeated_wall`), whatever the timestamps say.
 
 use std::path::Path;
 use std::time::SystemTime;
@@ -25,6 +30,8 @@ pub const STALE_SECS: i64 = 15 * 60;
 pub const DEAD_GRACE_SECS: i64 = 2 * 60;
 /// Retries before a stuck mission is blocked.
 pub const MAX_RETRIES: u32 = 1;
+/// Consecutive `blocked` runs with the same text that mean a respawn loop, not progress.
+pub const WALL_RUNS: usize = 3;
 
 const KV_RETRIES: &str = "mission.retries.";
 const KV_BEAT: &str = "mission.beat.";
@@ -321,6 +328,74 @@ fn handoff(v: &Vault, m: &Mission, task: &str, agent: &str, why: &str, now: i64)
     format!("{}: {note}", m.id)
 }
 
+/// The wall text with digits and whitespace folded, so run numbers ('run 567') do not hide a
+/// repeated wall. Pure.
+fn wall_key(s: &str) -> String {
+    let mut key = String::with_capacity(s.len());
+    let mut space = false;
+    for ch in s.chars() {
+        if ch.is_ascii_digit() {
+            continue;
+        }
+        if ch.is_whitespace() {
+            if !space && !key.is_empty() {
+                key.push(' ');
+            }
+            space = true;
+        } else {
+            key.push(ch.to_ascii_lowercase());
+            space = false;
+        }
+    }
+    key.trim_end().to_string()
+}
+
+fn clip(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let mut out: String = s.chars().take(max).collect();
+    out.push_str("...");
+    out
+}
+
+/// The trailing worker runs that all ended `blocked` with the same wall, ignoring a run that is
+/// still going. Returns the newest wall text and how many runs carried it. Pure.
+fn repeated_wall(view: &crate::kanban::TaskView) -> Option<(String, usize)> {
+    let mut runs = view.runs.iter().rev().peekable();
+    while runs
+        .peek()
+        .is_some_and(|r| r.status.as_deref() == Some("running"))
+    {
+        runs.next();
+    }
+    let mut count = 0usize;
+    let mut newest: Option<String> = None;
+    let mut key = String::new();
+    for run in runs {
+        if run.status.as_deref() != Some("blocked") {
+            break;
+        }
+        let Some(summary) = run
+            .summary
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| s.chars().count() >= 40)
+        else {
+            break;
+        };
+        let norm = wall_key(summary);
+        if count == 0 {
+            key = norm;
+            newest = Some(summary.to_string());
+        } else if norm != key {
+            break;
+        }
+        count += 1;
+    }
+    (count >= WALL_RUNS).then(|| (newest.unwrap_or_default(), count))
+}
+
 /// Judge a running Hermes kanban mission. `view` is the current `kanban show`.
 pub fn check_kanban(
     m: &Mission,
@@ -334,6 +409,18 @@ pub fn check_kanban(
     let waiting = matches!(view.status.as_str(), "ready" | "todo");
     if !working && !waiting {
         return None;
+    }
+    if let Some((wall, runs)) = repeated_wall(view) {
+        let reason = format!(
+            "Stuck: the worker ended blocked with the same wall {runs} runs in a row without changing the repository: {}",
+            clip(&wall, 400)
+        );
+        if let Err(e) = crate::kanban::halt(task, &reason) {
+            eprintln!("stuck: could not halt {task}: {e:#}");
+        }
+        let _ = missions::block(&m.id, &reason, false);
+        reset(&m.id);
+        return Some(format!("{}: blocked on a repeated wall", m.id));
     }
     let session_last = crate::usage::last_message_at(&crate::kanban::session_ids(view));
     let last = [
@@ -416,6 +503,72 @@ mod tests {
         let t = newest_change(d.path()).unwrap();
         assert!(t > 0);
         assert!(newest_change(&d.path().join("missing")).is_none());
+    }
+
+    fn walled(run: u64) -> crate::kanban::Run {
+        crate::kanban::Run {
+            status: Some("blocked".into()),
+            outcome: Some("blocked".into()),
+            summary: Some(format!(
+                "Host capability wall (run {run}, repeated auto-decomposer loop): C:\\Python315 is read-only for non-admin users and pytest is not visible without APPDATA"
+            )),
+            ..Default::default()
+        }
+    }
+
+    fn view(runs: Vec<crate::kanban::Run>) -> crate::kanban::TaskView {
+        crate::kanban::TaskView {
+            status: "running".into(),
+            runs,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn three_blocked_runs_with_different_run_numbers_are_one_wall() {
+        let (wall, count) = repeated_wall(&view(vec![walled(567), walled(568), walled(569)]))
+            .expect("the same wall three times is a loop");
+        assert_eq!(count, 3);
+        assert!(wall.contains("Host capability wall"), "{wall}");
+    }
+
+    #[test]
+    fn a_respawned_running_run_hides_neither_the_wall_nor_its_count() {
+        let running = crate::kanban::Run {
+            status: Some("running".into()),
+            ..Default::default()
+        };
+        let (_, count) = repeated_wall(&view(vec![walled(1), walled(2), walled(3), running]))
+            .expect("the fresh respawn does not reset the wall");
+        assert_eq!(count, 3);
+    }
+
+    #[test]
+    fn fewer_than_three_blocked_runs_is_not_a_wall() {
+        assert!(repeated_wall(&view(vec![walled(1), walled(2)])).is_none());
+        assert!(repeated_wall(&view(vec![])).is_none());
+    }
+
+    #[test]
+    fn different_walls_and_short_words_do_not_count() {
+        let mut other = walled(3);
+        other.summary =
+            Some("Another wall: the pull request was rejected because it added secrets".into());
+        assert!(repeated_wall(&view(vec![walled(1), walled(2), other])).is_none());
+        let mut short = walled(2);
+        short.summary = Some("blocked".into());
+        assert!(repeated_wall(&view(vec![walled(1), short])).is_none());
+    }
+
+    #[test]
+    fn a_successful_run_between_walls_starts_counting_again() {
+        let mut done = crate::kanban::Run {
+            status: Some("done".into()),
+            ..Default::default()
+        };
+        done.summary = Some("merged".into());
+        let runs = vec![walled(1), walled(2), done, walled(4), walled(5)];
+        assert!(repeated_wall(&view(runs)).is_none());
     }
 
     #[test]
