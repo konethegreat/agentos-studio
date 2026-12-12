@@ -37,6 +37,14 @@ Wiring a multi-agent setup by hand means hours of `PATH` fixes, CLI installs, OA
 - **Public APIs catalog.** The public-apis list (about 2,700 APIs across 50 categories) is fetched once from GitHub, cached on disk and searchable in Code > Public APIs and by agents through the `search_public_apis` hub tool: filter by category, auth and HTTPS, then copy a ready prompt for any entry. [docs/PUBLIC-APIS.md](docs/PUBLIC-APIS.md).
 - **Agent Bus, fleet manager and constitution studio.** The live queue board over your vault with mission search, status filters and a waiting line that names the reason a mission has not started, rule sync for every local repository, and one-click broadcast of your agent constitution, all from v0.1.
 
+## What is new in 2.13.0
+
+A worker loop can no longer pass as progress, and a fix that landed outside the worker cannot strand its goal.
+
+- **Repeated walls stop the loop.** When a task's last runs all ended blocked with the same text three or more times in a row, Studio halts the task through the same needs-input block Pause uses and blocks the mission with that wall, whatever the timestamps claim. Run numbers are folded before comparing, so a respawn loop is seen for what it is: one wall, not three failures. Resume releases it when you have fixed the cause.
+- **Obsolete fix missions settle themselves.** A goal whose only unfinished mission is its own "make the done checks pass" mission gets the checks re-run, at most every 15 minutes. If they pass, the fix was already in place: Studio closes the fix mission, halts its worker, records the outcome and finishes the goal. A fix mission in review keeps its pull request.
+- **Why it matters.** One diary fix mission respawned 61 times over 11 days with an identical blocked summary while the check it was created for had passed six minutes after its birth. The heartbeat was live the whole time; nothing measured the content.
+
 ## What is new in 2.12.0
 
 Update state outside Studio now repairs itself, and a live canary answer counts as a sign-in.

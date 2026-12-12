@@ -31,7 +31,7 @@ Owner: Kone Tshivhinda, K-ONE IT SOLUTIONS. Written 2026-11-17 from the live fle
 | S5 | Daily fleet health report | 2.3.0 |
 | S6 | Dependency outages: probe, hold, replay | 2.8.0 |
 | S7 | External update state: stale Hermes leases, IDE plugin drift | 2.12.0 |
-| S8 | Repeated walls and obsolete fix missions | unreleased |
+| S8 | Repeated walls and obsolete fix missions | 2.13.0 |
 
 ## S0: Honest health and the first repairs (2.0.1)
 
@@ -209,7 +209,7 @@ outside `studio.db`, so nothing in Studio could see or fix them.
   damage; `provider_health::tests` covers the canary override and that it never masks a known
   sign-out.
 
-## S8: Repeated walls and obsolete fix missions (unreleased)
+## S8: Repeated walls and obsolete fix missions (2.13.0)
 
 On 2026-12-12 the owner reported that events were running but nothing progressed. One fix mission
 (M-309, goal G-090 in `diary`) explained it. Its done check `python -m pytest` failed at creation
