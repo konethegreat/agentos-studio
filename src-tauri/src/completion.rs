@@ -515,7 +515,7 @@ fn recheck(
 ) -> Result<()> {
     goals::set_status(
         &g.id,
-        &["running"],
+        &["running", "verifying"],
         "verifying",
         "Rechecking the done checks",
     )?;
@@ -548,11 +548,13 @@ fn recheck(
                 crate::bus::stop_task_worker(task);
             }
         }
-        if let Err(e) = missions::settle_fix(
-            &m.id,
-            "The done checks pass on the default branch; closed without changes because the fix was already in place",
-        ) {
-            eprintln!("completion: settling {} failed: {e:#}", m.id);
+        if m.status != "done" {
+            if let Err(e) = missions::settle_fix(
+                &m.id,
+                "The done checks pass on the default branch; closed without changes because the fix was already in place",
+            ) {
+                eprintln!("completion: settling {} failed: {e:#}", m.id);
+            }
         }
         if let Ok(c) = store::open() {
             let _ = store::kv_set(&c, &crate::goal_loop::merge_key(&m.id), "skipped");
