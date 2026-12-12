@@ -37,6 +37,14 @@ Wiring a multi-agent setup by hand means hours of `PATH` fixes, CLI installs, OA
 - **Public APIs catalog.** The public-apis list (about 2,700 APIs across 50 categories) is fetched once from GitHub, cached on disk and searchable in Code > Public APIs and by agents through the `search_public_apis` hub tool: filter by category, auth and HTTPS, then copy a ready prompt for any entry. [docs/PUBLIC-APIS.md](docs/PUBLIC-APIS.md).
 - **Agent Bus, fleet manager and constitution studio.** The live queue board over your vault with mission search, status filters and a waiting line that names the reason a mission has not started, rule sync for every local repository, and one-click broadcast of your agent constitution, all from v0.1.
 
+## What is new in 2.13.1
+
+A reminder can no longer hide a newer release.
+
+- **Snoozes are version-scoped.** Remind me later now records the version it was set on, and only that version stays quiet. When a newer version arrives, the alert shows up as normal.
+- **Old snoozes are cleaned up.** A snooze set on an earlier release, including the bare-timestamp form earlier builds wrote, is dropped the first time it is read, so an invisible update cannot survive an upgrade.
+- **A reminder needs a checked version.** Studio reads the version from its last update report when you snooze, and says "run Check now first" if there is no fresh report to scope the reminder to.
+
 ## What is new in 2.13.0
 
 A worker loop can no longer pass as progress, and a fix that landed outside the worker cannot strand its goal.
