@@ -5,7 +5,8 @@
 //! registry plus `CHANGELOG.md` for Claude Code, the Antigravity CLI GitHub releases, the npm
 //! registry for the Qoder CLI, `hermes plugins check-updates --json` for each plugin, and the
 //! Studio GitHub releases. Results carry a readable changelog summary. Skip and snooze choices
-//! live in `studio.db`.
+//! live in `studio.db`; a snooze is scoped to the version it was set on, so it never hides a
+//! newer release.
 //!
 //! Installation always backs up first and records a manifest, so a bad update can be
 //! rolled back from the Update Center:
@@ -999,14 +1000,46 @@ fn decorate(c: &rusqlite::Connection, p: &mut ProductUpdate) {
     let skip = store::kv_get(c, &format!("update.skip.{}", p.product))
         .ok()
         .flatten();
-    let snooze = store::kv_get(c, &format!("update.snooze.{}", p.product))
-        .ok()
-        .flatten()
-        .and_then(|s| s.parse::<i64>().ok())
-        .filter(|t| *t > store::now());
     p.skipped = skip.is_some() && skip == p.latest;
-    p.snoozed_until = snooze;
-    p.alert = p.state == "available" && !p.skipped && snooze.is_none();
+    p.snoozed_until = read_snooze(c, &p.product, p.latest.as_deref());
+    p.alert = p.state == "available" && !p.skipped && p.snoozed_until.is_none();
+}
+
+/// A snooze value is `<until>|<version>`: the release the owner asked to be reminded about
+/// again. A snooze only silences the version it was set on, so a newer release always comes
+/// through. A bare timestamp (written before snoozes carried a version) is dropped, because
+/// an unknown version must never hide a release.
+fn read_snooze(c: &rusqlite::Connection, product: &str, latest: Option<&str>) -> Option<i64> {
+    let key = format!("update.snooze.{product}");
+    let raw = store::kv_get(c, &key).ok().flatten()?;
+    let parsed = raw
+        .split_once('|')
+        .and_then(|(until, version)| Some((until.parse::<i64>().ok()?, version)));
+    let Some((until, version)) = parsed else {
+        let _ = store::kv_delete(c, &key);
+        return None;
+    };
+    if until <= store::now() || version.is_empty() {
+        let _ = store::kv_delete(c, &key);
+        return None;
+    }
+    if latest.is_some_and(|l| l != version) {
+        let _ = store::kv_delete(c, &key);
+        return None;
+    }
+    Some(until)
+}
+
+/// The version a product's last check reported. The snooze writer reads it back so the
+/// reminder remembers exactly which release the owner deferred.
+fn latest_in_report(json: &str, product: &str) -> Option<String> {
+    let list: Value = serde_json::from_str(json).ok()?;
+    list.as_array()?
+        .iter()
+        .find(|p| p.get("product").and_then(Value::as_str) == Some(product))
+        .and_then(|p| p.get("latest"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
 }
 
 pub fn check_all() -> UpdateReport {
@@ -1081,9 +1114,18 @@ pub fn skip_version(product: &str, version: &str) -> Result<()> {
 
 pub fn snooze(product: &str, hours: i64) -> Result<i64> {
     check_product(product)?;
-    let until = store::now() + hours.clamp(1, 24 * 30) * 3600;
     let c = store::open()?;
-    store::kv_set(&c, &format!("update.snooze.{product}"), &until.to_string())?;
+    let report = store::kv_get(&c, "update.last_report").ok().flatten();
+    let version = report
+        .as_deref()
+        .and_then(|json| latest_in_report(json, product))
+        .with_context(|| format!("No checked version for {product}; run Check now first"))?;
+    let until = store::now() + hours.clamp(1, 24 * 30) * 3600;
+    store::kv_set(
+        &c,
+        &format!("update.snooze.{product}"),
+        &format!("{until}|{version}"),
+    )?;
     Ok(until)
 }
 
@@ -2071,6 +2113,85 @@ mod tests {
         for s in h.iter().chain(g[0].items.iter()) {
             assert!(!s.contains('\u{2014}') && !s.contains('\u{2013}'));
         }
+    }
+
+    fn kv_memory() -> rusqlite::Connection {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            .unwrap();
+        c
+    }
+
+    #[test]
+    fn a_snooze_only_silences_the_version_it_was_set_on() {
+        let c = kv_memory();
+        let until = store::now() + 3600;
+        store::kv_set(&c, "update.snooze.studio", &format!("{until}|2.13.0")).unwrap();
+
+        let mut p = base("studio");
+        p.state = "available".into();
+        p.latest = Some("2.13.0".into());
+        decorate(&c, &mut p);
+        assert_eq!(p.snoozed_until, Some(until));
+        assert!(!p.alert);
+
+        p.latest = Some("2.14.0".into());
+        decorate(&c, &mut p);
+        assert_eq!(
+            p.snoozed_until, None,
+            "a newer release must not inherit an older snooze"
+        );
+        assert!(p.alert);
+        assert!(store::kv_get(&c, "update.snooze.studio").unwrap().is_none());
+    }
+
+    #[test]
+    fn an_expired_or_legacy_snooze_is_dropped() {
+        let c = kv_memory();
+        let mut p = base("studio");
+        p.state = "available".into();
+        p.latest = Some("2.13.0".into());
+
+        let expired = store::now() - 60;
+        store::kv_set(&c, "update.snooze.studio", &format!("{expired}|2.13.0")).unwrap();
+        decorate(&c, &mut p);
+        assert_eq!(p.snoozed_until, None);
+        assert!(p.alert);
+        assert!(store::kv_get(&c, "update.snooze.studio").unwrap().is_none());
+
+        let future = store::now() + 3600;
+        store::kv_set(&c, "update.snooze.studio", &future.to_string()).unwrap();
+        decorate(&c, &mut p);
+        assert_eq!(
+            p.snoozed_until, None,
+            "a bare timestamp carries no version, so it cannot silence anything"
+        );
+        assert!(p.alert);
+        assert!(store::kv_get(&c, "update.snooze.studio").unwrap().is_none());
+    }
+
+    #[test]
+    fn a_snooze_survives_checks_that_could_not_read_the_latest_version() {
+        let c = kv_memory();
+        let until = store::now() + 3600;
+        store::kv_set(&c, "update.snooze.studio", &format!("{until}|2.13.0")).unwrap();
+        let mut p = base("studio");
+        p.state = "unknown".into();
+        decorate(&c, &mut p);
+        assert_eq!(p.snoozed_until, Some(until));
+        assert!(store::kv_get(&c, "update.snooze.studio").unwrap().is_some());
+    }
+
+    #[test]
+    fn the_snooze_write_path_reads_the_checked_version_from_the_report() {
+        let report = r#"[{"product":"studio","latest":"2.13.0"},{"product":"hub","latest":null}]"#;
+        assert_eq!(
+            latest_in_report(report, "studio").as_deref(),
+            Some("2.13.0")
+        );
+        assert_eq!(latest_in_report(report, "hub"), None);
+        assert_eq!(latest_in_report(report, "missing"), None);
+        assert_eq!(latest_in_report("not json", "studio"), None);
     }
 
     #[test]
