@@ -31,6 +31,7 @@ Owner: Kone Tshivhinda, K-ONE IT SOLUTIONS. Written 2026-11-17 from the live fle
 | S5 | Daily fleet health report | 2.3.0 |
 | S6 | Dependency outages: probe, hold, replay | 2.8.0 |
 | S7 | External update state: stale Hermes leases, IDE plugin drift | 2.12.0 |
+| S8 | Repeated walls and obsolete fix missions | unreleased |
 
 ## S0: Honest health and the first repairs (2.0.1)
 
@@ -207,6 +208,40 @@ outside `studio.db`, so nothing in Studio could see or fix them.
   idempotence, a clean tree, and a Windows folder held with no share mode deferred without
   damage; `provider_health::tests` covers the canary override and that it never masks a known
   sign-out.
+
+## S8: Repeated walls and obsolete fix missions (unreleased)
+
+On 2026-12-12 the owner reported that events were running but nothing progressed. One fix mission
+(M-309, goal G-090 in `diary`) explained it. Its done check `python -m pytest` failed at creation
+(22:39), pytest was installed into the user site six minutes later (22:46), and the check has
+passed in a normal shell since. The worker runs inside Hermes' own environment, where `python`
+resolves to an interpreter without pytest, so every run ended `blocked` with the same
+"Host capability wall" summary, and Hermes' decomposer respawned the task within seconds: 61 runs
+over three days. Every respawn, heartbeat and session message bumped `last_activity`, so the
+15-minute staleness rule never fired. Activity was real; progress was not.
+
+The lesson is general: heartbeat time cannot tell a loop from work. Both halves below treat
+content (what happened) as the signal, not timestamps.
+
+- [x] S8.1 A task whose trailing runs all ended `blocked` with the same text, three runs in a row,
+  is a loop: run numbers are folded before comparing, a task that is running again does not reset
+  the count, and a successful run in between does. The task is halted through the scheduler's
+  existing `needs_input` block (the same one Pause uses, reusable by Resume) and the mission is
+  blocked with that wall (`stuck::repeated_wall`, `stuck::WALL_RUNS`, `stuck::check_kanban`).
+- [x] S8.2 A goal whose only unfinished missions are its own fix missions (mission text
+  "Make the done checks of goal <id> pass.") gets the done checks run again, at most every
+  15 minutes. When they pass, the fix was already in place: the fix mission is settled as done,
+  its worker halted, an outcome recorded, and the goal finishes normally. A fix mission in review
+  keeps its path, because its pull request may still be wanted
+  (`completion::only_fix_missions_left`, `completion::recheck`, `completion::recheck_due`,
+  `missions::settle_fix`).
+- Covered by `stuck::tests`: run-number folding, a respawned running run, fewer than three runs,
+  different walls, short summaries, and a successful run between walls; `completion::tests`: only
+  fix missions left, ordinary open work and a fix mission in review keep their normal path.
+
+Which half handles which case: S8.1 stops the infinite respawn loop whatever its cause and puts
+the wall in front of the owner; S8.2 closes the narrower case where the check itself now passes,
+so a fix that happened elsewhere can never strand a goal again.
 
 ## What this roadmap will not do
 

@@ -888,6 +888,26 @@ pub fn cancel(id: &str, reason: &str) -> Result<Mission> {
     Ok(m)
 }
 
+/// Close a goal's fix mission when its done checks pass on the default branch without it: the
+/// problem was fixed elsewhere, so the mission counts as done rather than looping. The caller
+/// halts any live worker first.
+pub fn settle_fix(id: &str, note: &str) -> Result<Mission> {
+    let c = store::open()?;
+    set_status(
+        &c,
+        id,
+        &["running", "queued", "blocked", "paused", "failed"],
+        "done",
+    )?;
+    c.execute(
+        "UPDATE missions SET review_note = ?1, updated_at = ?2 WHERE id = ?3",
+        params![note.trim(), now(), id],
+    )?;
+    let m = get(id)?.ok_or_else(|| anyhow::anyhow!("no mission '{id}'"))?;
+    close_bus_task(&m, crate::vault::Close::Completed, note);
+    Ok(m)
+}
+
 /// Pause a running mission without cancelling it: the worker stops and the worktree stays.
 pub fn pause(id: &str, reason: &str) -> Result<Mission> {
     let c = store::open()?;

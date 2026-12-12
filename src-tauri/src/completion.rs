@@ -14,11 +14,13 @@ use anyhow::{bail, Result};
 use serde::Serialize;
 
 use crate::goals::{self, Check, Goal};
-use crate::missions::Mission;
+use crate::missions::{self, Mission};
 use crate::store;
 use crate::vault::Vault;
 
 const COMMAND_LIMIT: Duration = Duration::from_secs(10 * 60);
+/// How often a goal that waits on its own fix mission re-runs the done checks.
+const RECHECK_SECS: i64 = 15 * 60;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct CheckResult {
@@ -320,6 +322,22 @@ pub fn pass(v: &Vault) -> Outcome {
         if !ready_to_verify(&g, &ms, |id| {
             ms.iter().find(|m| m.id == id).and_then(outcome_of)
         }) {
+            // The goal waits on its own fix mission: the check may have been fixed elsewhere
+            // since the mission was created, so look again before leaving it to loop.
+            if let Some(fixes) =
+                only_fix_missions_left(&g, &ms, |m| mission_settled(m, outcome_of(m).as_deref()))
+            {
+                if recheck_due(&g.id) {
+                    if let Err(e) = recheck(v, &g, &ms, &fixes, &mut out) {
+                        let _ = goals::set_status(
+                            &g.id,
+                            &["verifying"],
+                            "running",
+                            &format!("Rechecking the done checks failed: {e:#}"),
+                        );
+                    }
+                }
+            }
             continue;
         }
         if let Err(e) = verify(v, &g, &ms, &mut out) {
@@ -340,25 +358,8 @@ fn verify(v: &Vault, g: &Goal, ms: &[Mission], out: &mut Outcome) -> Result<()> 
     goals::set_status(&g.id, &["running"], "verifying", "Running the done checks")?;
     let results = run_checks(g);
     let failed: Vec<&CheckResult> = results.iter().filter(|r| !r.ok).collect();
-    let now = store::now();
     if failed.is_empty() {
-        let text = report(g, ms, &results, now);
-        goals::set_report(&g.id, &text)?;
-        goals::set_status(&g.id, &["verifying"], "done", "Every done check passed.")?;
-        let _ = goals::write_note(v, &g.id);
-        remember(v, g, &text);
-        if !cfg!(test) {
-            let _ = crate::notion::publish(v, false);
-            crate::notion_goals::refresh(v);
-            if let Some(target) = crate::hermes_surfaces::notify_target() {
-                let _ = crate::hermes_surfaces::send(
-                    &target,
-                    &format!("AgentOS Studio: goal done.\n{text}"),
-                );
-            }
-        }
-        out.done.push(g.id.clone());
-        return Ok(());
+        return finish_goal(v, g, ms, &results, &["verifying"], out);
     }
     let n = fails(&g.id) + 1;
     set_fails(&g.id, n);
@@ -425,6 +426,139 @@ pub fn retry_after_escalation(v: &Vault, goal_id: &str) -> Result<()> {
     )?;
     let _ = goals::write_note(v, goal_id);
     Ok(())
+}
+
+/// Record the goal as done: report, outcome note, Notion, phone message. Shared by the normal
+/// verification pass and by the fix-mission recheck.
+fn finish_goal(
+    v: &Vault,
+    g: &Goal,
+    ms: &[Mission],
+    results: &[CheckResult],
+    from: &[&str],
+    out: &mut Outcome,
+) -> Result<()> {
+    let text = report(g, ms, results, store::now());
+    goals::set_report(&g.id, &text)?;
+    goals::set_status(&g.id, from, "done", "Every done check passed.")?;
+    let _ = goals::write_note(v, &g.id);
+    remember(v, g, &text);
+    if !cfg!(test) {
+        let _ = crate::notion::publish(v, false);
+        crate::notion_goals::refresh(v);
+        if let Some(target) = crate::hermes_surfaces::notify_target() {
+            let _ = crate::hermes_surfaces::send(
+                &target,
+                &format!("AgentOS Studio: goal done.\n{text}"),
+            );
+        }
+    }
+    out.done.push(g.id.clone());
+    Ok(())
+}
+
+/// Is this mission one Studio created to make the goal's done checks pass? Pure.
+fn is_fix_mission(g: &Goal, m: &Mission) -> bool {
+    m.goal
+        .starts_with(&format!("Make the done checks of goal {} pass.", g.id))
+}
+
+/// When a goal's only unfinished work is its own fix mission(s), return them; otherwise None.
+/// A fix mission already in review keeps its normal path, because a person may still want its
+/// pull request. Pure. `settled` says whether a mission's work is decided and merged.
+fn only_fix_missions_left(
+    g: &Goal,
+    ms: &[Mission],
+    settled: impl Fn(&Mission) -> bool,
+) -> Option<Vec<Mission>> {
+    let mut fixes = Vec::new();
+    for m in ms {
+        if settled(m) {
+            continue;
+        }
+        if !is_fix_mission(g, m) || m.status == "review" {
+            return None;
+        }
+        fixes.push(m.clone());
+    }
+    (!fixes.is_empty()).then_some(fixes)
+}
+
+/// Due once per RECHECK_SECS, so the done checks cannot run on every tick.
+fn recheck_due(goal_id: &str) -> bool {
+    let now = store::now();
+    let key = format!("goal.recheck.{goal_id}");
+    let last: i64 = store::open()
+        .ok()
+        .and_then(|c| store::kv_get(&c, &key).ok().flatten())
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0);
+    if now - last < RECHECK_SECS {
+        return false;
+    }
+    if let Ok(c) = store::open() {
+        let _ = store::kv_set(&c, &key, &now.to_string());
+    }
+    true
+}
+
+/// A goal that waits on its own fix mission gets the done checks again. When they pass, the fix
+/// happened elsewhere (an owner install, a deleted file), so the mission is settled and its worker
+/// halted instead of looping, and the goal finishes. This is what broke the 11-day loop where the
+/// check had passed minutes after the fix mission was created.
+fn recheck(
+    v: &Vault,
+    g: &Goal,
+    ms: &[Mission],
+    fixes: &[Mission],
+    out: &mut Outcome,
+) -> Result<()> {
+    goals::set_status(
+        &g.id,
+        &["running"],
+        "verifying",
+        "Rechecking the done checks",
+    )?;
+    let results = run_checks(g);
+    let failed: Vec<&CheckResult> = results.iter().filter(|r| !r.ok).collect();
+    if !failed.is_empty() {
+        let names: Vec<String> = failed
+            .iter()
+            .map(|r| format!("{} `{}`", r.kind, r.target))
+            .collect();
+        goals::set_status(
+            &g.id,
+            &["verifying"],
+            "running",
+            &format!(
+                "Done checks still fail ({}); the fix mission stays.",
+                names.join(", ")
+            ),
+        )?;
+        return Ok(());
+    }
+    for m in fixes {
+        if let Some(task) = m.task_id.as_deref() {
+            if crate::kanban::is_kanban(Some(task)) {
+                let _ = crate::kanban::halt(
+                    task,
+                    "The done checks pass on the default branch: the fix mission is no longer needed",
+                );
+            } else {
+                crate::bus::stop_task_worker(task);
+            }
+        }
+        if let Err(e) = missions::settle_fix(
+            &m.id,
+            "The done checks pass on the default branch; closed without changes because the fix was already in place",
+        ) {
+            eprintln!("completion: settling {} failed: {e:#}", m.id);
+        }
+        if let Ok(c) = store::open() {
+            let _ = store::kv_set(&c, &crate::goal_loop::merge_key(&m.id), "skipped");
+        }
+    }
+    finish_goal(v, g, ms, &results, &["verifying"], out)
 }
 
 /// The outcome note and the project note's outcome line.
@@ -586,6 +720,42 @@ mod tests {
         std::fs::write(d.path().join("lib.js"), "module.exports = {};\n").unwrap();
         let (ok, _) = run_command(d.path(), check);
         assert!(!ok, "a missing probe fails the check");
+    }
+
+    #[test]
+    fn a_goal_waiting_only_on_its_fix_mission_is_recognised() {
+        let g = goal();
+        let mut fix = m("M-002", "running");
+        fix.goal = "Make the done checks of goal G-001 pass.\n\nEvery mission of the goal is merged, but these checks fail on the default branch:\n- command `python -m pytest` in diary:\nC:\\Python315\\python.exe: No module named pytest".into();
+        assert!(is_fix_mission(&g, &fix));
+        let other = m("M-003", "running");
+        assert!(!is_fix_mission(&g, &other));
+        let settled = |x: &Mission| x.id == "M-001";
+        let fixes = only_fix_missions_left(&g, &[m("M-001", "done"), fix.clone()], settled)
+            .expect("only the fix mission is open");
+        assert_eq!(fixes.len(), 1);
+        assert_eq!(fixes[0].id, "M-002");
+    }
+
+    #[test]
+    fn ordinary_open_work_and_reviews_keep_their_normal_path() {
+        let g = goal();
+        let merged = |x: &Mission| x.status == "done";
+        assert!(
+            only_fix_missions_left(&g, &[m("M-001", "done"), m("M-002", "running")], merged)
+                .is_none(),
+            "an ordinary mission is not something a recheck may close"
+        );
+        let mut fix = m("M-002", "review");
+        fix.goal = "Make the done checks of goal G-001 pass.\n\nbody".into();
+        assert!(
+            only_fix_missions_left(&g, &[m("M-001", "done"), fix], merged).is_none(),
+            "a fix mission in review may still carry a pull request"
+        );
+        assert!(
+            only_fix_missions_left(&g, &[m("M-001", "done")], merged).is_none(),
+            "nothing to recheck"
+        );
     }
 
     #[test]
