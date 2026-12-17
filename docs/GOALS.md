@@ -86,7 +86,12 @@ all missions done -> definition-of-done checks -> report
 6. **Completion.** When every mission is done, the definition-of-done checks run against the
    merged code. All passing: the goal is done, an outcome note is remembered, the project note is
    refreshed, the Notion row updated and a report sent. A failing check gets one fix mission; a
-   second failure escalates.
+   second failure escalates. Reconciliation catches a goal that cannot move: when every mission is
+   done but a pull request has no merge outcome after a failed merge or 30 minutes unmerged, the
+   goal pauses with the reason in kv `goal.reason.<id>`, the note and a `goal_stalled` notice
+   naming each blocking pull request. Once those pull requests merge, the next pass returns the
+   goal to `running` and runs the done checks without a click. A goal the owner resumed stays
+   running with the same reason until its work changes or its checks run.
 
 ## Escalations
 

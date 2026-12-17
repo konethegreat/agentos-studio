@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{bail, Result};
+use rusqlite::Connection;
 use serde::Serialize;
 
 use crate::goals::{self, Check, Goal};
@@ -21,6 +22,9 @@ use crate::vault::Vault;
 const COMMAND_LIMIT: Duration = Duration::from_secs(10 * 60);
 /// How often a goal that waits on its own fix mission re-runs the done checks.
 const RECHECK_SECS: i64 = 15 * 60;
+/// How long an approved mission may stay unmerged without a failed merge before reconciliation
+/// treats its goal as stranded. CI that is still pending fits inside this window.
+const UNMERGED_GRACE_SECS: i64 = 30 * 60;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct CheckResult {
@@ -46,6 +50,136 @@ pub fn ready_to_verify(g: &Goal, ms: &[Mission], outcome: impl Fn(&str) -> Optio
         && ms
             .iter()
             .all(|m| mission_settled(m, outcome(&m.id).as_deref()))
+}
+
+/// kv key for a goal paused by reconciliation, holding JSON {"at": epoch, "detail": text}.
+fn reason_key(goal_id: &str) -> String {
+    format!("goal.reason.{goal_id}")
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct Reason {
+    at: i64,
+    detail: String,
+}
+
+/// Why reconciliation paused this goal, or None when the goal was paused for another reason.
+pub fn paused_reason_in(c: &Connection, goal_id: &str) -> Option<(i64, String)> {
+    let raw = store::kv_get(c, &reason_key(goal_id)).ok().flatten()?;
+    let r: Reason = serde_json::from_str(&raw).ok()?;
+    Some((r.at, r.detail))
+}
+
+fn paused_reason(goal_id: &str) -> Option<(i64, String)> {
+    store::open()
+        .ok()
+        .and_then(|c| paused_reason_in(&c, goal_id))
+}
+
+fn clear_reason(goal_id: &str) {
+    if let Ok(c) = store::open() {
+        let _ = store::kv_delete(&c, &reason_key(goal_id));
+    }
+}
+
+/// Missions that block a finished goal: every mission is done, at least one pull request has no
+/// recorded merge outcome, and at least one of those is stuck (a failed merge, or unmerged past
+/// the grace period). Pure. `stuck` says whether an unmerged mission counts as stuck.
+pub fn unmerged_blockers(
+    ms: &[Mission],
+    outcome: impl Fn(&str) -> Option<String>,
+    stuck: impl Fn(&Mission) -> bool,
+) -> Vec<Mission> {
+    if ms.is_empty() || !ms.iter().all(|m| m.status == "done") {
+        return Vec::new();
+    }
+    let open: Vec<Mission> = ms
+        .iter()
+        .filter(|m| outcome(&m.id).is_none())
+        .cloned()
+        .collect();
+    if open.iter().any(stuck) {
+        open
+    } else {
+        Vec::new()
+    }
+}
+
+/// Should a goal paused by reconciliation go back to running? Yes when every mission is settled,
+/// so the done checks can run without the owner clicking Resume. Pure.
+pub fn should_resume_paused(
+    g: &Goal,
+    ms: &[Mission],
+    outcome: impl Fn(&str) -> Option<String>,
+) -> bool {
+    g.status == "paused"
+        && !ms.is_empty()
+        && ms
+            .iter()
+            .all(|m| mission_settled(m, outcome(&m.id).as_deref()))
+}
+
+fn merge_failure(id: &str) -> (u32, String) {
+    let raw = store::open()
+        .ok()
+        .and_then(|c| {
+            store::kv_get(&c, &crate::goal_loop::merge_fail_key(id))
+                .ok()
+                .flatten()
+        })
+        .unwrap_or_default();
+    let (attempts, _, reason) = crate::goal_loop::parse_merge_fail(&raw);
+    (attempts, reason)
+}
+
+/// One line naming a blocking mission and its pull request, with the last merge failure. Pure
+/// over the recorded merge failure.
+fn blocker_line(m: &Mission, attempts: u32, reason: &str) -> String {
+    let pr = m.pr_url.as_deref().unwrap_or("no pull request url");
+    let line = if attempts > 0 {
+        format!("{} {pr} ({attempts} failed merge attempts: {reason})", m.id)
+    } else {
+        format!("{} {pr} (not merged)", m.id)
+    };
+    line.chars().take(200).collect()
+}
+
+/// Pause a running goal whose finished work cannot progress: every mission is done, nothing is
+/// running, and its pull requests are not merged. Records why in kv `goal.reason.<id>` so the
+/// goal resumes by itself once they merge and a notice can name the blockers.
+fn pause_stranded(v: &Vault, g: &Goal, blockers: &[Mission], out: &mut Outcome) -> Result<()> {
+    let lines: Vec<String> = blockers
+        .iter()
+        .map(|m| {
+            let (attempts, reason) = merge_failure(&m.id);
+            blocker_line(m, attempts, &reason)
+        })
+        .collect();
+    let detail = format!("Pull requests wait to merge: {}", lines.join("; "));
+    let reason = Reason {
+        at: store::now(),
+        detail: detail.clone(),
+    };
+    goals::set_status(&g.id, &["running", "verifying"], "paused", &detail)?;
+    if let Ok(c) = store::open() {
+        match serde_json::to_string(&reason) {
+            Ok(json) => {
+                if let Err(e) = store::kv_set(&c, &reason_key(&g.id), &json) {
+                    eprintln!(
+                        "completion: recording the pause reason of {} failed: {e:#}",
+                        g.id
+                    );
+                }
+            }
+            Err(e) => eprintln!(
+                "completion: encoding the pause reason of {} failed: {e:#}",
+                g.id
+            ),
+        }
+    }
+    let _ = goals::write_note(v, &g.id);
+    out.paused.push(g.id.clone());
+    Ok(())
 }
 
 /// At Watch the owner merges with the board's button, which Studio does not record; read the
@@ -307,21 +441,49 @@ pub struct Outcome {
     pub done: Vec<String>,
     pub fix_missions: Vec<String>,
     pub escalated: Vec<String>,
+    /// Goals paused because their finished work waits on unmerged pull requests.
+    pub paused: Vec<String>,
 }
 
 /// One pass over running goals.
 pub fn pass(v: &Vault) -> Outcome {
     let mut out = Outcome::default();
-    for g in goals::list(200).unwrap_or_default() {
+    let now = store::now();
+    for mut g in goals::list(200).unwrap_or_default() {
+        let ms = goals::missions_of(&g.id).unwrap_or_default();
+        if g.status == "paused" {
+            if paused_reason(&g.id).is_none() {
+                continue;
+            }
+            if !should_resume_paused(&g, &ms, |id| {
+                ms.iter().find(|m| m.id == id).and_then(outcome_of)
+            }) {
+                continue;
+            }
+            match goals::set_status(
+                &g.id,
+                &["paused"],
+                "running",
+                "Every pull request is merged; checking the done checks.",
+            ) {
+                Ok(updated) => g = updated,
+                Err(e) => {
+                    eprintln!("completion: resuming {} failed: {e:#}", g.id);
+                    continue;
+                }
+            }
+        }
         // `verifying` is included so a pass interrupted after it set that status is resumed; the
         // tick mutex means no other pass of this process is running those checks.
         if g.status != "running" && g.status != "verifying" {
             continue;
         }
-        let ms = goals::missions_of(&g.id).unwrap_or_default();
-        if !ready_to_verify(&g, &ms, |id| {
-            ms.iter().find(|m| m.id == id).and_then(outcome_of)
-        }) {
+        // New work after the owner resumed a stranded goal spends the old pause reason.
+        if ms.iter().any(|m| m.status != "done") && paused_reason(&g.id).is_some() {
+            clear_reason(&g.id);
+        }
+        let outcome = |id: &str| ms.iter().find(|m| m.id == id).and_then(outcome_of);
+        if !ready_to_verify(&g, &ms, outcome) {
             // The goal waits on its own fix mission: the check may have been fixed elsewhere
             // since the mission was created, so look again before leaving it to loop.
             if let Some(fixes) =
@@ -336,6 +498,15 @@ pub fn pass(v: &Vault) -> Outcome {
                             &format!("Rechecking the done checks failed: {e:#}"),
                         );
                     }
+                }
+            }
+            let blockers = unmerged_blockers(&ms, outcome, |m| {
+                let (attempts, _) = merge_failure(&m.id);
+                attempts > 0 || now - m.updated_at >= UNMERGED_GRACE_SECS
+            });
+            if !blockers.is_empty() && paused_reason(&g.id).is_none() {
+                if let Err(e) = pause_stranded(v, &g, &blockers, &mut out) {
+                    eprintln!("completion: pausing {} failed: {e:#}", g.id);
                 }
             }
             continue;
@@ -356,6 +527,7 @@ pub fn pass(v: &Vault) -> Outcome {
 
 fn verify(v: &Vault, g: &Goal, ms: &[Mission], out: &mut Outcome) -> Result<()> {
     goals::set_status(&g.id, &["running"], "verifying", "Running the done checks")?;
+    clear_reason(&g.id);
     let results = run_checks(g);
     let failed: Vec<&CheckResult> = results.iter().filter(|r| !r.ok).collect();
     if failed.is_empty() {
@@ -519,6 +691,7 @@ fn recheck(
         "verifying",
         "Rechecking the done checks",
     )?;
+    clear_reason(&g.id);
     let results = run_checks(g);
     let failed: Vec<&CheckResult> = results.iter().filter(|r| !r.ok).collect();
     if !failed.is_empty() {
@@ -767,5 +940,84 @@ mod tests {
         assert!(!ok, "{detail}");
         assert!(started.elapsed() < Duration::from_secs(5));
         assert!(!check_url("not a url").0);
+    }
+
+    #[test]
+    fn finished_goals_name_their_unmerged_pull_requests_as_blockers() {
+        let ms = vec![m("M-001", "done"), m("M-002", "done")];
+        let merged = |_: &str| Some("merged:1".to_string());
+        assert!(
+            unmerged_blockers(&ms, merged, |_| true).is_empty(),
+            "all merged"
+        );
+        let only_first = |id: &str| (id == "M-001").then(|| "merged:1".to_string());
+        let blockers = unmerged_blockers(&ms, only_first, |_| true);
+        assert_eq!(blockers.len(), 1);
+        assert_eq!(blockers[0].id, "M-002");
+        assert!(
+            unmerged_blockers(&ms, only_first, |_| false).is_empty(),
+            "an unmerged pull request inside its grace period is not stuck yet"
+        );
+        let running = vec![m("M-001", "done"), m("M-002", "running")];
+        assert!(
+            unmerged_blockers(&running, merged, |_| true).is_empty(),
+            "work is still running"
+        );
+        assert!(unmerged_blockers(&[], merged, |_| true).is_empty());
+    }
+
+    #[test]
+    fn a_stranded_goal_pauses_with_its_reason_and_resumes_when_merged() {
+        let d = tempfile::tempdir().unwrap();
+        store::set_test_db(Some(d.path().join("studio.db")));
+        let v = Vault::new(d.path());
+        let g = goals::create(&goals::NewGoal {
+            outcome: "Add a probe endpoint".into(),
+            repos: vec!["agentos-sandbox-1".into()],
+            checks: vec![Check {
+                kind: "file".into(),
+                target: "README.md".into(),
+                repo: None,
+            }],
+            budget_usd: 0.0,
+            deadline: None,
+            autonomy: Some("ask".into()),
+        })
+        .unwrap();
+        let g = goals::set_status(&g.id, &["planning"], "running", "planned").unwrap();
+        {
+            let c = store::open().unwrap();
+            store::kv_set(
+                &c,
+                &crate::goal_loop::merge_fail_key("M-001"),
+                "2:1700000000:pull request conflicts with the base branch",
+            )
+            .unwrap();
+        }
+        let mut out = Outcome::default();
+        pause_stranded(&v, &g, &[m("M-001", "done")], &mut out).unwrap();
+        assert_eq!(out.paused, vec![g.id.clone()]);
+        let paused = goals::get(&g.id).unwrap().unwrap();
+        assert_eq!(paused.status, "paused");
+        assert!(paused.note.starts_with("Pull requests wait to merge:"));
+        let c = store::open().unwrap();
+        let (at, detail) = paused_reason_in(&c, &g.id).expect("reason recorded");
+        assert!(at > 0);
+        assert!(detail.contains("https://github.com/o/r/pull/9"));
+        assert!(detail.contains("2 failed merge attempts: pull request conflicts"));
+        let ms = vec![m("M-001", "done")];
+        assert!(!should_resume_paused(&paused, &ms, |_| None));
+        assert!(should_resume_paused(&paused, &ms, |_| Some(
+            "merged:1".into()
+        )));
+        let mut still_running = paused.clone();
+        still_running.status = "running".into();
+        assert!(!should_resume_paused(&still_running, &ms, |_| Some(
+            "merged:1".into()
+        )));
+        assert!(!should_resume_paused(&paused, &[], |_| Some(
+            "merged:1".into()
+        )));
+        store::set_test_db(None);
     }
 }
