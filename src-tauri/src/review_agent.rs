@@ -277,6 +277,20 @@ pub fn prompt_with_logs(
     verify: &str,
     conventions: &str,
 ) -> String {
+    prompt_with_evidence(m, diff, checks, logs, verify, conventions, "")
+}
+
+/// Like `prompt_with_logs`, plus the screenshot QA report for design QA missions. Empty parts are
+/// left out. Pure.
+pub fn prompt_with_evidence(
+    m: &Mission,
+    diff: &str,
+    checks: &str,
+    logs: &str,
+    verify: &str,
+    conventions: &str,
+    qa: &str,
+) -> String {
     let mut evidence = String::new();
     if !checks.trim().is_empty() {
         evidence.push_str(&format!(
@@ -294,6 +308,12 @@ pub fn prompt_with_logs(
         evidence.push_str(&format!(
             "Test run in the repository (hermes verify):\n{}\n\n",
             verify.trim()
+        ));
+    }
+    if !qa.trim().is_empty() {
+        evidence.push_str(&format!(
+            "Screenshot QA report (browser layout audit on this repository, truncated):\n{}\n\n",
+            qa.trim()
         ));
     }
     if !conventions.trim().is_empty() {
@@ -503,8 +523,15 @@ pub fn review(v: &Vault, id: &str, reviewer: &str) -> Result<Mission> {
     };
     let verify = m.verify.as_deref().map(verify_line).unwrap_or_default();
     let conventions = crate::learning::conventions_for(v, &m.repo);
+    // Design QA missions also get a browser layout audit of the repository; the reviewer reads
+    // its report next to the diff. Every other kind raises no browser and starts no dev server.
+    let qa = if crate::missions::kind(id) == crate::missions::KIND_DESIGN_QA {
+        crate::screenshot_qa::run_for_mission(&dir, id)
+    } else {
+        String::new()
+    };
 
-    let prompt_text = prompt_with_logs(&m, &diff, &checks, &logs, &verify, &conventions);
+    let prompt_text = prompt_with_evidence(&m, &diff, &checks, &logs, &verify, &conventions, &qa);
     if reviewer.eq_ignore_ascii_case("antigravity") {
         let (text, _, cost) = crate::ask::run_turn(
             "antigravity",
@@ -1110,6 +1137,17 @@ mod tests {
         let clean = prompt_with_logs(&mission(), diff, "- build-and-test: SUCCESS", "", "", "");
         assert!(!clean.contains("log tails"));
         assert!(clean.contains("File-level diff stat"));
+    }
+
+    #[test]
+    fn the_prompt_carries_the_screenshot_qa_report_only_when_given() {
+        let report =
+            "# Screenshot QA report\n\n- [overflow] / (mobile, 390x844): element spans 0..420px";
+        let p = prompt_with_evidence(&mission(), "+ <div />", "", "", "", "", report);
+        assert!(p.contains("Screenshot QA report (browser layout audit"));
+        assert!(p.contains("- [overflow] / (mobile, 390x844)"));
+        let plain = prompt_with_logs(&mission(), "+ <div />", "", "", "", "");
+        assert!(!plain.contains("Screenshot QA report"));
     }
 
     fn fam(a: &str) -> String {

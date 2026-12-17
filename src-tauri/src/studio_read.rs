@@ -551,7 +551,7 @@ impl Context<'_> {
                 stored_id(g)?;
             }
             if !missions::STATUSES.contains(&m.status.as_str())
-                || !matches!(m.kind.as_str(), "work" | "decision")
+                || !missions::KINDS.contains(&m.kind.as_str())
                 || !m.budget_usd.is_finite()
                 || !m.spent_usd.is_finite()
             {
