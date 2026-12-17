@@ -498,8 +498,9 @@ executes, reviews, merges, verifies and reports, asking only when a rule says it
 - **Automatic review:** a mission entering review gets its reviewer without a click: the first
   installed agent on a different provider family from the implementer (Antigravity for Claude
   Code and Hermes on the Claude subscription, Claude Code for Antigravity), never the implementer.
-  The reviewer now also sees the CI checks, the `hermes verify` result and the repository's
-  conventions from memory. One review per round, one retry after a failure, then the mission is
+  The reviewer now also sees the CI checks, bounded tails of failing check logs, a file-level diff
+  stat, the `hermes verify` result and the repository's conventions from memory. One review per
+  round, one retry after a failure, then the mission is
   blocked with the reason. Goal missions always; standalone missions when Automations are on. The
   minute pass also runs while a goal is active. Verified live: `tests/live/live_auto_review.rs`
   (Antigravity judged Claude Code's pull request in 43 s).

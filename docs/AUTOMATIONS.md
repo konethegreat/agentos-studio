@@ -61,7 +61,10 @@ first lines, and the largest files are clipped at a line boundary with a marker.
 diff then lists every changed file with its added and deleted lines, marks the clipped ones, and
 tells the reviewer not to reject only because a file was clipped. Before this, a 12,000-character
 tail cut hid small code files sorted after a large docs file, and the reviewer rejected correct
-work as "missing" them. Auto-merge is allowed only when all of these hold:
+work as "missing" them. Before the diff the prompt carries a file-level stat (one line per changed
+file with added and deleted counts), and when CI has failing checks it includes the last lines of
+each failing run's log, bounded to 1,500 characters per run and 4,000 in total, so the reviewer
+sees the failure instead of only the check name. Auto-merge is allowed only when all of these hold:
 
 1. mission status is `review`,
 2. the review verdict is `approve`,

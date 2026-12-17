@@ -227,8 +227,33 @@ fn clip_at_line(text: &str, max: usize) -> &str {
 }
 
 pub fn prompt(m: &Mission, diff: &str) -> String {
-    prompt_full(m, diff, "", "", "")
+    prompt_with_logs(m, diff, "", "", "", "")
 }
+
+/// File-level stat of a diff for the prompt: the count of files, total added and deleted lines,
+/// then one line per file. Empty when the diff has no section. Pure.
+pub fn diff_stat(diff: &str) -> String {
+    let files = split_diff(diff);
+    if files.is_empty() {
+        return String::new();
+    }
+    let (mut added, mut deleted) = (0usize, 0usize);
+    let mut lines = Vec::new();
+    for f in &files {
+        added += f.added;
+        deleted += f.deleted;
+        lines.push(format!("- {} (+{} -{})", f.path, f.added, f.deleted));
+    }
+    format!(
+        "{} file(s) changed, +{added} -{deleted}\n{}",
+        files.len(),
+        lines.join("\n")
+    )
+}
+
+/// The longest failed-CI log tail shown per check and across all failing checks in a prompt.
+pub const LOG_TAIL_PER_CHECK: usize = 1_500;
+pub const LOG_TAIL_TOTAL: usize = 4_000;
 
 /// The reviewer's prompt with the evidence Phase D gives it: the CI checks, the `hermes verify`
 /// result and the repository's conventions from memory. Empty parts are left out. Pure.
@@ -239,11 +264,30 @@ pub fn prompt_full(
     verify: &str,
     conventions: &str,
 ) -> String {
+    prompt_with_logs(m, diff, checks, "", verify, conventions)
+}
+
+/// Like `prompt_full`, plus bounded tails of failing CI check logs and a file-level diff stat.
+/// Empty parts are left out. Pure.
+pub fn prompt_with_logs(
+    m: &Mission,
+    diff: &str,
+    checks: &str,
+    logs: &str,
+    verify: &str,
+    conventions: &str,
+) -> String {
     let mut evidence = String::new();
     if !checks.trim().is_empty() {
         evidence.push_str(&format!(
             "CI checks on the pull request:\n{}\n\n",
             checks.trim()
+        ));
+    }
+    if !logs.trim().is_empty() {
+        evidence.push_str(&format!(
+            "Failed CI check log tails (truncated):\n{}\n\n",
+            logs.trim()
         ));
     }
     if !verify.trim().is_empty() {
@@ -265,9 +309,15 @@ pub fn prompt_full(
     } else {
         format!("{diff_note}\n\n")
     };
+    let stat = diff_stat(&diff);
+    let stat_block = if stat.is_empty() {
+        stat
+    } else {
+        format!("File-level diff stat:\n{stat}\n\n")
+    };
     format!(
         "You are the reviewer for a mission. You did not write this code. Judge only what is below.\n\n\
-Goal:\n{goal}\n\nAcceptance criteria:\n{acceptance}\n\n{evidence}The pull request diff:\n```diff\n{diff}\n```\n\n\
+Goal:\n{goal}\n\nAcceptance criteria:\n{acceptance}\n\n{evidence}{stat_block}The pull request diff:\n```diff\n{diff}\n```\n\n\
 {diff_note}Reply with a single JSON object and nothing else:\n\
 {{\"verdict\":\"approve\" or \"reject\",\"note\":\"one or two sentences a developer can act on\"}}\n\
 Approve only if the diff satisfies every acceptance criterion. If tests are missing or the diff \
@@ -432,14 +482,25 @@ pub fn review(v: &Vault, id: &str, reviewer: &str) -> Result<Mission> {
     }
     // The evidence the reviewer judges with, besides the diff. Each part is best effort: a missing
     // part is left out of the prompt, never invented.
-    let checks = crate::github::name_with_owner(&m.repo)
-        .and_then(|r| crate::github::pr_check_runs(&r, number))
-        .map(|runs| crate::github::checks_summary(&runs))
+    let owner = crate::github::name_with_owner(&m.repo);
+    let runs = owner
+        .as_ref()
+        .ok()
+        .and_then(|r| crate::github::pr_check_runs(r, number).ok());
+    let checks = runs
+        .as_ref()
+        .map(|r| crate::github::checks_summary(r))
         .unwrap_or_default();
+    let logs = match (owner.as_deref(), runs.as_deref()) {
+        (Ok(r), Some(runs)) => {
+            crate::github::failed_check_logs(r, runs, LOG_TAIL_PER_CHECK, LOG_TAIL_TOTAL)
+        }
+        _ => String::new(),
+    };
     let verify = m.verify.as_deref().map(verify_line).unwrap_or_default();
     let conventions = crate::learning::conventions_for(v, &m.repo);
 
-    let prompt_text = prompt_full(&m, &diff, &checks, &verify, &conventions);
+    let prompt_text = prompt_with_logs(&m, &diff, &checks, &logs, &verify, &conventions);
     if reviewer.eq_ignore_ascii_case("antigravity") {
         let (text, _, cost) = crate::ask::run_turn(
             "antigravity",
@@ -1001,6 +1062,42 @@ mod tests {
         );
         assert_eq!(verify_line(r#"{"ok":false,"error":"no-recipe"}"#), "");
         assert_eq!(verify_line("not json"), "");
+    }
+
+    #[test]
+    fn the_prompt_carries_failed_log_tails_and_a_file_stat() {
+        let diff = "diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,1 +1,1 @@\n-old\n+new\n";
+        let runs = crate::github::parse_check_runs(
+            r#"[{"name":"build-and-test","state":"FAILURE","link":"https://github.com/o/r/actions/runs/77/job/1"}]"#,
+        );
+        let logs = crate::github::failed_logs_from(
+            &runs,
+            |_| {
+                Some(format!(
+                    "{}\nerror: test failed: expected 2, got 3\n",
+                    "noise\n".repeat(400)
+                ))
+            },
+            LOG_TAIL_PER_CHECK,
+            LOG_TAIL_TOTAL,
+        );
+        let p = prompt_with_logs(
+            &mission(),
+            diff,
+            &crate::github::checks_summary(&runs),
+            &logs,
+            "",
+            "",
+        );
+        assert!(p.contains("build-and-test: FAILURE"));
+        assert!(p.contains("Failed CI check log tails"));
+        assert!(p.contains("error: test failed: expected 2, got 3"));
+        assert!(p.contains("earlier characters omitted"));
+        assert!(p.contains("File-level diff stat:\n1 file(s) changed, +1 -1"));
+        assert!(p.contains("- src/lib.rs (+1 -1)"));
+        let clean = prompt_with_logs(&mission(), diff, "- build-and-test: SUCCESS", "", "", "");
+        assert!(!clean.contains("log tails"));
+        assert!(clean.contains("File-level diff stat"));
     }
 
     fn fam(a: &str) -> String {

@@ -63,8 +63,10 @@ all missions done -> definition-of-done checks -> report
 2. **Dependencies.** The scheduler only starts a goal mission whose dependencies are `done`.
 3. **Automatic review.** A mission entering review is judged by a reviewer on a different provider
    family from the implementer (Claude Code and Hermes on the Claude subscription are one family;
-   Antigravity is another). The reviewer gets the diff, the CI checks and the `hermes verify`
-   result, the acceptance criteria and the repository's conventions from memory. A diff over
+   Antigravity is another). The reviewer gets the diff with a file-level stat, the CI checks,
+   bounded tails of failing check logs (1500 characters per failing run, 4000 across the prompt)
+   and the `hermes verify` result, the acceptance criteria and the repository's conventions from
+   memory. A diff over
    60,000 characters is fitted per file, code before docs, with a note listing every changed file
    and which were clipped (see [AUTOMATIONS.md](AUTOMATIONS.md), Review gate). Before the
    reviewer runs, the constitution gate judges the lines the pull request adds (dashes,

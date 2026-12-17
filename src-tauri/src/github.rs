@@ -581,6 +581,103 @@ pub fn checks_summary(runs: &[CheckRun]) -> String {
         .join("\n")
 }
 
+/// Failing checks with their Actions run id, one entry per run in check order. Checks without a
+/// run link and checks that passed or are still pending are left out. Pure.
+pub fn failed_check_runs(runs: &[CheckRun]) -> Vec<(String, u64)> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for r in runs {
+        if CHECK_OK.contains(&r.state.as_str()) || CHECK_PENDING.contains(&r.state.as_str()) {
+            continue;
+        }
+        if let Some(id) = run_id_of(&r.link) {
+            if seen.insert(id) && !r.name.trim().is_empty() {
+                out.push((r.name.clone(), id));
+            }
+        }
+    }
+    out
+}
+
+/// The last `max_chars` characters of a log, cut at a line boundary with an omitted-count marker.
+/// ANSI and control bytes are cleaned line by line. Pure.
+pub fn log_tail(text: &str, max_chars: usize) -> String {
+    let cleaned: String = text
+        .lines()
+        .map(procs::clean_line)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let t = cleaned.trim_end();
+    if t.is_empty() || max_chars == 0 {
+        return String::new();
+    }
+    let total = t.chars().count();
+    if total <= max_chars {
+        return t.to_string();
+    }
+    let byte = t
+        .char_indices()
+        .nth(total - max_chars)
+        .map(|(i, _)| i)
+        .unwrap_or(t.len());
+    let cut = &t[byte..];
+    let body = cut.find('\n').map(|i| &cut[i + 1..]).unwrap_or(cut);
+    let omitted = total - body.chars().count();
+    format!("... {omitted} earlier characters omitted\n{body}")
+}
+
+/// Keep at most `max` characters of `s`, marking a cut. Pure.
+fn clip_chars(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_string();
+    }
+    let keep = max.saturating_sub("... clipped\n".len());
+    let end = s
+        .char_indices()
+        .nth(keep)
+        .map(|(i, _)| i)
+        .unwrap_or(s.len());
+    format!("{}... clipped\n", &s[..end])
+}
+
+/// Format failing check log tails for the reviewer prompt, bounded per run and in total. `raw`
+/// returns the full log of a run when it can be read; unreadable or empty logs are skipped. Pure.
+pub fn failed_logs_from(
+    runs: &[CheckRun],
+    raw: impl Fn(u64) -> Option<String>,
+    per_run: usize,
+    total: usize,
+) -> String {
+    let mut out = String::new();
+    for (name, id) in failed_check_runs(runs) {
+        if out.chars().count() >= total {
+            break;
+        }
+        let Some(text) = raw(id) else {
+            continue;
+        };
+        let tail = log_tail(&text, per_run);
+        if tail.is_empty() {
+            continue;
+        }
+        let block = format!("- {name} (run {id}):\n```\n{tail}\n```\n");
+        let remaining = total.saturating_sub(out.chars().count());
+        out.push_str(&clip_chars(&block, remaining));
+    }
+    out.trim_end().to_string()
+}
+
+/// Failing check log tails on a pull request, read with `gh run view --log-failed`. Best effort:
+/// a log that cannot be read is left out, never invented.
+pub fn failed_check_logs(repo: &str, runs: &[CheckRun], per_run: usize, total: usize) -> String {
+    failed_logs_from(
+        runs,
+        |id| failed_log(repo, id, per_run.saturating_mul(4).max(per_run)).ok(),
+        per_run,
+        total,
+    )
+}
+
 /// The checks on a pull request. `gh pr checks` exits non-zero while checks are pending or have
 /// failed, with the JSON still on stdout, so the exit code is not treated as an error here.
 pub fn pr_check_runs(repo: &str, number: u64) -> Result<Vec<CheckRun>> {
@@ -1062,6 +1159,55 @@ mod tests {
         assert_eq!(
             checks_summary(&runs),
             "- build-and-test: FAILURE\n- GitGuardian Security Checks: SUCCESS"
+        );
+    }
+
+    #[test]
+    fn log_tail_keeps_the_last_lines_with_a_marker() {
+        let raw = "\x1b[31mline one\x1b[0m\nerror: test failed\nexpected 2 got 3\n";
+        let short = log_tail(raw, 200);
+        assert!(short.starts_with("line one"));
+        assert!(short.contains("error: test failed"));
+        let tail = log_tail(
+            &format!("{}\nsecond line\nthird line\n", "a".repeat(100)),
+            20,
+        );
+        assert!(tail.starts_with("... "));
+        assert!(tail.contains("earlier characters omitted"));
+        assert!(tail.ends_with("third line"));
+        assert!(!tail.contains("second"));
+        assert_eq!(log_tail("  \n", 10), "");
+        assert_eq!(log_tail("abc", 0), "");
+    }
+
+    #[test]
+    fn failing_check_runs_are_deduped_and_ignore_green_or_unlinked() {
+        let runs = parse_check_runs(
+            r#"[{"name":"build","state":"FAILURE","link":"https://github.com/o/r/actions/runs/10/job/1"},
+                {"name":"test","state":"FAILURE","link":"https://github.com/o/r/actions/runs/10/job/2"},
+                {"name":"lint","state":"CANCELLED","link":"https://github.com/o/r/actions/runs/11/job/1"},
+                {"name":"ok","state":"SUCCESS","link":"https://github.com/o/r/actions/runs/12/job/1"},
+                {"name":"other","state":"FAILURE","link":"https://example.com/x"}]"#,
+        );
+        assert_eq!(
+            failed_check_runs(&runs),
+            vec![("build".to_string(), 10), ("lint".to_string(), 11)]
+        );
+        let text = failed_logs_from(
+            &runs,
+            |id| (id == 10).then(|| format!("{}\nerror: boom in run 10\n", "x".repeat(300))),
+            40,
+            1000,
+        );
+        assert!(text.contains("build (run 10)"));
+        assert!(text.contains("boom in run 10"));
+        assert!(text.contains("earlier characters omitted"));
+        assert!(!text.contains("lint (run 11)"));
+        let bounded = failed_logs_from(&runs, |_| Some("y".repeat(500)), 100, 150);
+        assert!(
+            bounded.chars().count() <= 150,
+            "total stays within the cap: {}",
+            bounded.chars().count()
         );
     }
 
