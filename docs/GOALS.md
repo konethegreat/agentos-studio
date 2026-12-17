@@ -79,7 +79,11 @@ all missions done -> definition-of-done checks -> report
    as it is at merge time, and the level allows it, Studio squash merges and deletes the branch,
    with the provenance trailers from Phase E. A merge that fails is recorded per mission and
    retried with growing waits (5, 30, 120, 720 then 1440 minutes), so a conflicting pull request
-   does not cost a `gh` call on every pass; the board's Merge button always runs at once.
+   does not cost a `gh` call on every pass; the board's Merge button always runs at once. A
+   conflicting pull request past its first merge backoff gets a fix mission on the same branch
+   with its file list as evidence, at most one an hour and two per mission (kv
+   `conflict.fix.<id>`); after the cap the merge attempt fails again and the `merge_stuck` notice
+   stands.
 5. **Self-healing.** A failing check on a mission's pull request is rerun once. Passing on the
    rerun makes it a flaky test: a gotcha note, a digest line, no retry loop. Failing again creates a
    fix mission on the same branch with the failing log attached.
