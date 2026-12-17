@@ -27,8 +27,12 @@ pub const REVIEWER: &str = "constitution-gate";
 /// The marker `github::clip` appends when it cut a long output.
 const TRIMMED: &str = "(output trimmed)";
 const MAX_FINDINGS_IN_NOTE: usize = 40;
+/// Added lines an ordinary mission's pull request may carry before the gate rejects it. kv
+/// `gate.max_added_lines` overrides it; a mission created as a refactor is exempt.
+pub const DEFAULT_MAX_ADDED_LINES: usize = 1500;
+pub const MAX_ADDED_LINES_KEY: &str = "gate.max_added_lines";
 /// What every worker brief says about the gate, so the first attempt can pass it.
-pub const WORKER_RULES: &str = "\n\nBefore review, AgentOS Studio's constitution gate checks the lines your pull request adds: no em or en dashes, no placeholder tags or stubbed code, no hidden Unicode, no credentials, and when code under src/ or src-tauri/src/ changes, a Markdown file (README or docs) changes in the same pull request. A finding sends the work back to you.";
+pub const WORKER_RULES: &str = "\n\nBefore review, AgentOS Studio's constitution gate checks the lines your pull request adds: no em or en dashes, no placeholder tags or stubbed code, no hidden Unicode, no credentials, and when code under src/ or src-tauri/src/ changes, a Markdown file (README or docs) changes in the same pull request. It also rejects a diff that removes test functions or test files without adding at least as many, and a diff that adds more than the configured line cap unless the mission is a refactor. A finding sends the work back to you.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Finding {
@@ -45,14 +49,18 @@ pub struct ChangedFile {
     pub path: String,
     /// Added lines with their line number in the new file.
     pub added: Vec<(u32, String)>,
+    /// Removed lines with their line number in the old file.
+    pub removed: Vec<(u32, String)>,
     pub deleted: bool,
+    pub created: bool,
     pub binary: bool,
 }
 
 /// Parse `git diff` / `gh pr diff` output. Pure.
 pub fn parse_diff(diff: &str) -> Vec<ChangedFile> {
     let mut files: Vec<ChangedFile> = Vec::new();
-    let mut line_no: u32 = 0;
+    let mut old_no: u32 = 0;
+    let mut new_no: u32 = 0;
     for raw in diff.lines() {
         if let Some(rest) = raw.strip_prefix("diff --git ") {
             // `a/<path> b/<path>`; the b side is refined by the +++ line when present.
@@ -76,7 +84,10 @@ pub fn parse_diff(diff: &str) -> Vec<ChangedFile> {
             }
             continue;
         }
-        if raw.starts_with("--- ") {
+        if let Some(rest) = raw.strip_prefix("--- ") {
+            if rest.trim() == "/dev/null" {
+                f.created = true;
+            }
             continue;
         }
         if raw.starts_with("Binary files ") || raw.starts_with("GIT binary patch") {
@@ -85,19 +96,33 @@ pub fn parse_diff(diff: &str) -> Vec<ChangedFile> {
         }
         if let Some(h) = raw.strip_prefix("@@ ") {
             // @@ -a,b +c,d @@
-            line_no = h
-                .split_whitespace()
-                .find_map(|t| t.strip_prefix('+'))
-                .and_then(|t| t.split(',').next())
-                .and_then(|n| n.parse().ok())
-                .unwrap_or(1);
+            for t in h.split_whitespace() {
+                if let Some(v) = t.strip_prefix('-') {
+                    old_no = v
+                        .split(',')
+                        .next()
+                        .and_then(|n| n.parse().ok())
+                        .unwrap_or(1);
+                } else if let Some(v) = t.strip_prefix('+') {
+                    new_no = v
+                        .split(',')
+                        .next()
+                        .and_then(|n| n.parse().ok())
+                        .unwrap_or(1);
+                    break;
+                }
+            }
             continue;
         }
         if let Some(added) = raw.strip_prefix('+') {
-            f.added.push((line_no, added.to_string()));
-            line_no += 1;
+            f.added.push((new_no, added.to_string()));
+            new_no += 1;
+        } else if let Some(removed) = raw.strip_prefix('-') {
+            f.removed.push((old_no, removed.to_string()));
+            old_no += 1;
         } else if raw.starts_with(' ') {
-            line_no += 1;
+            old_no += 1;
+            new_no += 1;
         }
     }
     files
@@ -263,14 +288,120 @@ fn is_code(path: &str) -> bool {
     path.starts_with("src/") || path.starts_with("src-tauri/src/")
 }
 
-/// Every rule over a parsed diff. Pure.
+/// Does this path name a test file in any of the layouts the fleet uses? Pure.
+pub fn is_test_file(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let segments: Vec<&str> = lower.split('/').collect();
+    let name = segments.last().copied().unwrap_or("");
+    let in_test_dir = segments[..segments.len().saturating_sub(1)]
+        .iter()
+        .any(|s| matches!(*s, "tests" | "__tests__" | "test"));
+    let original_name = path.rsplit('/').next().unwrap_or(path);
+    in_test_dir
+        || name.ends_with("_test.rs")
+        || name.ends_with("_test.go")
+        || name.ends_with("_test.py")
+        || (name.starts_with("test_") && name.ends_with(".py"))
+        || name.contains(".test.")
+        || name.contains(".spec.")
+        || original_name.ends_with("Test.java")
+        || original_name.ends_with("Tests.java")
+        || original_name.ends_with("Test.kt")
+}
+
+fn test_markers() -> &'static [Regex] {
+    static C: OnceLock<Vec<Regex>> = OnceLock::new();
+    C.get_or_init(|| {
+        [
+            r"^\s*#\[(?:\w+::)*test\b",
+            r"^\s*(?:async\s+)?def\s+test_\w*\s*\(",
+            r"^func\s+Test\w*\s*\(",
+            r"^\s*(?:it|test)(?:\.(?:only|skip|concurrent|each\s*\([^)]*\)))?\s*\(",
+            r"^\s*@Test\b",
+            r"^\s*\[(?:Test|Fact|Theory|TestMethod)(?:\([^)]*\))?\]",
+        ]
+        .iter()
+        .map(|p| Regex::new(p).expect("test marker compiles"))
+        .collect()
+    })
+}
+
+/// How many test function declarations one line carries. Pure.
+pub fn test_marker_count(text: &str) -> u32 {
+    test_markers().iter().filter(|r| r.is_match(text)).count() as u32
+}
+
+/// Every rule over a parsed diff with the default cap and no refactor exemption. Pure.
 pub fn scan(files: &[ChangedFile]) -> Vec<Finding> {
+    scan_with(files, DEFAULT_MAX_ADDED_LINES, false)
+}
+
+/// Every rule over a parsed diff, with the added-line cap and the refactor exemption. Pure.
+pub fn scan_with(files: &[ChangedFile], max_added_lines: usize, refactor: bool) -> Vec<Finding> {
     let mut out = Vec::new();
-    for f in files.iter().filter(|f| !f.binary && !f.deleted) {
-        out.extend(scan_lines(
-            &f.path,
-            f.added.iter().map(|(n, t)| (*n, t.as_str())),
-        ));
+    let mut added_lines = 0usize;
+    let mut removed_tests = 0u32;
+    let mut added_tests = 0u32;
+    let mut removed_test_path: Option<&str> = None;
+    let mut deleted_test_files: Vec<&str> = Vec::new();
+    let mut created_test_files: Vec<&str> = Vec::new();
+    for f in files.iter().filter(|f| !f.binary) {
+        if !f.deleted {
+            out.extend(scan_lines(
+                &f.path,
+                f.added.iter().map(|(n, t)| (*n, t.as_str())),
+            ));
+            if !is_lockfile(&f.path) {
+                added_lines += f.added.len();
+            }
+        }
+        let af: u32 = f.added.iter().map(|(_, t)| test_marker_count(t)).sum();
+        let rf: u32 = f.removed.iter().map(|(_, t)| test_marker_count(t)).sum();
+        added_tests += af;
+        removed_tests += rf;
+        if rf > 0 && removed_test_path.is_none() {
+            removed_test_path = Some(&f.path);
+        }
+        if is_test_file(&f.path) {
+            if f.deleted {
+                deleted_test_files.push(&f.path);
+            }
+            if f.created {
+                created_test_files.push(&f.path);
+            }
+        }
+    }
+    if removed_tests > added_tests {
+        out.push(Finding {
+            rule: "tests_removed".into(),
+            path: removed_test_path.unwrap_or_default().to_string(),
+            line: None,
+            detail: format!(
+                "removes {removed_tests} test function(s) and adds {added_tests}; a pull request may not drop tests without adding at least as many"
+            ),
+        });
+    }
+    if deleted_test_files.len() > created_test_files.len() {
+        out.push(Finding {
+            rule: "tests_removed".into(),
+            path: deleted_test_files[0].to_string(),
+            line: None,
+            detail: format!(
+                "deletes {} test file(s) and adds {}; a pull request may not drop tests without adding at least as many",
+                deleted_test_files.len(),
+                created_test_files.len()
+            ),
+        });
+    }
+    if !refactor && added_lines > max_added_lines {
+        out.push(Finding {
+            rule: "diff_size".into(),
+            path: String::new(),
+            line: None,
+            detail: format!(
+                "adds {added_lines} lines, above the cap of {max_added_lines}; split the pull request or mark the mission as a refactor"
+            ),
+        });
     }
     let code: Vec<&str> = files
         .iter()
@@ -294,7 +425,12 @@ pub fn scan(files: &[ChangedFile]) -> Vec<Finding> {
 
 /// The gate over raw diff text, including the rule that an unread diff does not pass. Pure.
 pub fn check_diff(diff: &str) -> Vec<Finding> {
-    let mut out = scan(&parse_diff(diff));
+    check_diff_with(diff, DEFAULT_MAX_ADDED_LINES, false)
+}
+
+/// The gate over raw diff text with an explicit added-line cap and refactor exemption. Pure.
+pub fn check_diff_with(diff: &str, max_added_lines: usize, refactor: bool) -> Vec<Finding> {
+    let mut out = scan_with(&parse_diff(diff), max_added_lines, refactor);
     if diff.trim_end().ends_with(TRIMMED) {
         out.push(Finding {
             rule: "too_large".into(),
@@ -304,6 +440,26 @@ pub fn check_diff(diff: &str) -> Vec<Finding> {
         });
     }
     out
+}
+
+/// The added-line cap from kv `gate.max_added_lines`, or the default when unset or invalid.
+pub fn max_added_lines() -> usize {
+    crate::store::open()
+        .ok()
+        .and_then(|c| crate::store::kv_get(&c, MAX_ADDED_LINES_KEY).ok().flatten())
+        .and_then(|s| s.trim().parse::<usize>().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(DEFAULT_MAX_ADDED_LINES)
+}
+
+/// The gate for a mission kind: the configured cap, and a mission created as a refactor is
+/// exempt from the added-line cap.
+pub fn check_diff_for(diff: &str, mission_kind: &str) -> Vec<Finding> {
+    check_diff_with(
+        diff,
+        max_added_lines(),
+        mission_kind == crate::missions::KIND_REFACTOR,
+    )
 }
 
 /// The note a gate rejection carries back to the implementer. Pure.
@@ -331,8 +487,17 @@ pub fn note(findings: &[Finding]) -> String {
 
 /// Read a pull request's diff through `gh` and judge it.
 pub fn check_pr(repo_with_owner: &str, number: u64) -> Result<Vec<Finding>> {
+    check_pr_for(repo_with_owner, number, crate::missions::KIND_WORK)
+}
+
+/// Read a pull request's diff through `gh` and judge it for a mission of this kind.
+pub fn check_pr_for(
+    repo_with_owner: &str,
+    number: u64,
+    mission_kind: &str,
+) -> Result<Vec<Finding>> {
     let diff = crate::github::pr_diff(repo_with_owner, number)?;
-    let mut out = check_diff(&diff);
+    let mut out = check_diff_for(&diff, mission_kind);
     // Beyond B6: on Studio itself, the paths that keep the fleet honest are fenced off.
     out.extend(crate::self_build::protected_findings(
         repo_with_owner,
@@ -509,5 +674,137 @@ mod tests {
             "@@ -0,0 +1,1 @@\n+\u{FEFF}# Title\n",
         );
         assert!(check_diff(&bom).is_empty(), "{:?}", check_diff(&bom));
+    }
+
+    fn diff_with_changes(path: &str, removed: &[&str], added: &[&str]) -> String {
+        let mut d = format!(
+            "diff --git a/{path} b/{path}\nindex 1..2 100644\n--- a/{path}\n+++ b/{path}\n@@ -1,{} +1,{} @@\n",
+            removed.len() + 1,
+            added.len() + 1
+        );
+        for r in removed {
+            d.push('-');
+            d.push_str(r);
+            d.push('\n');
+        }
+        d.push_str(" context\n");
+        for a in added {
+            d.push('+');
+            d.push_str(a);
+            d.push('\n');
+        }
+        d
+    }
+
+    #[test]
+    fn the_parser_keeps_removed_lines_and_new_file_flags() {
+        let d = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -10,3 +10,2 @@\n keep\n-gone\n+new\n";
+        let files = parse_diff(d);
+        assert_eq!(files[0].removed, vec![(11, "gone".to_string())]);
+        assert_eq!(files[0].added, vec![(11, "new".to_string())]);
+        assert!(!files[0].created && !files[0].deleted);
+        let created = "diff --git a/tests/new.rs b/tests/new.rs\n--- /dev/null\n+++ b/tests/new.rs\n@@ -0,0 +1,1 @@\n+fn t() {}\n";
+        assert!(parse_diff(created)[0].created);
+        let deleted = "diff --git a/tests/old.rs b/tests/old.rs\n--- a/tests/old.rs\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-fn t() {}\n";
+        let f = parse_diff(deleted);
+        assert!(f[0].deleted && !f[0].created);
+        assert_eq!(f[0].removed.len(), 1);
+    }
+
+    #[test]
+    fn a_removed_test_must_be_replaced_by_another() {
+        let removed = diff_with_changes(
+            "src-tauri/tests/t.rs",
+            &["#[test]", "fn old() {}"],
+            &["fn helper() {}"],
+        );
+        let f = check_diff(&removed);
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert_eq!(f[0].rule, "tests_removed");
+        assert!(f[0]
+            .detail
+            .contains("removes 1 test function(s) and adds 0"));
+        // A test rewritten in place is a replacement, not a removal.
+        let rewritten = diff_with_changes(
+            "src-tauri/tests/t.rs",
+            &["#[test]", "fn old() {}"],
+            &["#[test]", "fn new() {}"],
+        );
+        assert!(
+            check_diff(&rewritten).is_empty(),
+            "{:?}",
+            check_diff(&rewritten)
+        );
+        // Removing a test in one file and adding it in another is a move, not a removal.
+        let moved = format!(
+            "{}{}",
+            diff_with_changes("src-tauri/tests/a.rs", &["#[test]", "fn a() {}"], &[]),
+            diff_with_changes("src-tauri/tests/b.rs", &[], &["#[test]", "fn a() {}"])
+        );
+        assert!(check_diff(&moved).is_empty(), "{:?}", check_diff(&moved));
+        // Other layouts: a JS test removed without a replacement fails too.
+        let js = diff_with_changes("web/a.ts", &["it(\"works\", () => {})"], &[]);
+        assert!(check_diff(&js).iter().any(|x| x.rule == "tests_removed"));
+        assert!(test_marker_count("#[tokio::test]") == 1);
+        assert!(test_marker_count("def test_login():") == 1);
+        assert!(test_marker_count("func TestLogin(t *testing.T) {") == 1);
+        assert!(test_marker_count("fn ordinary() {}") == 0);
+    }
+
+    #[test]
+    fn a_deleted_test_file_must_be_replaced_by_a_new_one() {
+        let deleted = "diff --git a/tests/old.rs b/tests/old.rs\n--- a/tests/old.rs\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-#[test]\n-fn old() {}\n";
+        let f = check_diff(deleted);
+        assert!(
+            f.iter()
+                .any(|x| x.rule == "tests_removed" && x.path == "tests/old.rs"),
+            "{f:?}"
+        );
+        let replaced = format!(
+            "{deleted}diff --git a/tests/new.rs b/tests/new.rs\n--- /dev/null\n+++ b/tests/new.rs\n@@ -0,0 +1,2 @@\n+#[test]\n+fn new() {{}}\n"
+        );
+        assert!(
+            check_diff(&replaced).is_empty(),
+            "{:?}",
+            check_diff(&replaced)
+        );
+        assert!(is_test_file("src-tauri/tests/thing.rs"));
+        assert!(is_test_file("web/src/Thing.test.tsx"));
+        assert!(is_test_file("web/src/Thing.spec.js"));
+        assert!(is_test_file("scripts/test_runner.py"));
+        assert!(is_test_file("pkg/thing_test.go"));
+        assert!(!is_test_file("src-tauri/src/lib.rs"));
+        assert!(!is_test_file("docs/testing.md"));
+    }
+
+    #[test]
+    fn an_oversized_diff_is_rejected_unless_the_mission_is_a_refactor() {
+        let lines: Vec<String> = (0..12).map(|i| format!("line {i}")).collect();
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let d = diff_of("docs/big.md", &refs);
+        let f = check_diff_with(&d, 10, false);
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert_eq!(f[0].rule, "diff_size");
+        assert!(f[0].detail.contains("adds 12 lines, above the cap of 10"));
+        assert!(
+            check_diff_with(&d, 10, true).is_empty(),
+            "a refactor mission is exempt"
+        );
+        assert!(
+            check_diff_with(&d, 12, false).is_empty(),
+            "at the cap is fine"
+        );
+        // The isolated test store reads the cap from kv and falls back when it is invalid.
+        let dir = tempfile::tempdir().unwrap();
+        let _g = crate::store::test_env_lock();
+        crate::store::set_test_db(Some(dir.path().join("studio.db")));
+        assert_eq!(max_added_lines(), DEFAULT_MAX_ADDED_LINES);
+        let c = crate::store::open().unwrap();
+        crate::store::kv_set(&c, MAX_ADDED_LINES_KEY, "15").unwrap();
+        assert_eq!(max_added_lines(), 15);
+        crate::store::kv_set(&c, MAX_ADDED_LINES_KEY, "not a number").unwrap();
+        assert_eq!(max_added_lines(), DEFAULT_MAX_ADDED_LINES);
+        drop(c);
+        crate::store::set_test_db(None);
     }
 }

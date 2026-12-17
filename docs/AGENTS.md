@@ -82,8 +82,10 @@ repository, and the Hermes sessions the asks created are deleted afterwards.
 
 ## Council for design decisions
 
-Tick "Design decision" when queueing a mission (stored as `missions.kind = decision`). Starting it
-does not create one worker:
+Tick "Design decision" when queueing a mission (stored as `missions.kind = decision`). A mission
+marked as a refactor (`missions.kind = refactor`, before it starts) is exempt from the constitution
+gate's added-line cap (`gate.max_added_lines`, default 1500); the cap exists so a large change is
+split into reviewable pull requests. Starting a design decision mission does not create one worker:
 
 1. The council is seated from installed headless agents on different provider families, in the order
    Claude Code (Anthropic), Antigravity (Google), Hermes (its active provider). Two members at least,
