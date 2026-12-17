@@ -583,6 +583,7 @@ pub fn call_tool(vault: &Vault, name: &str, args: &Value) -> anyhow::Result<Valu
                 max_tokens,
             )?)?)
         }
+        "memory_stats" => Ok(serde_json::to_value(crate::memory_quality::stats(vault))?),
         "remember" => {
             let kind = args
                 .get("type")
@@ -867,6 +868,14 @@ pub fn tool_definitions() -> Value {
                     "max_tokens": {"type": "integer", "default": 1500, "description": "Approximate token budget for the returned text."}
                 },
                 "required": ["query"]
+            }
+        },
+        {
+            "name": "memory_stats",
+            "description": "Vault memory health at a glance: counts of notes by kind, status and category, superseded notes, connected near-duplicate groups among active notes, stale references and the report of the last recorded quality run.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
             }
         },
         {
@@ -1222,6 +1231,7 @@ mod tests {
                 "list_tasks",
                 "write_shared_memory",
                 "recall",
+                "memory_stats",
                 "remember",
                 "project_brief",
                 "search_public_apis",
@@ -1368,6 +1378,17 @@ mod tests {
         assert!(brief_text.contains("Isolated project for the MCP memory round trip."));
         assert!(brief_text.contains("## Gotchas"));
         assert!(brief_text.contains("## Open tasks"));
+
+        let stats = call(
+            &v,
+            14,
+            "tools/call",
+            json!({"name": "memory_stats", "arguments": {}}),
+        );
+        let stats_text = stats["result"]["content"][0]["text"].as_str().unwrap_or("");
+        assert!(stats_text.contains("\"by_kind\""), "{stats_text}");
+        assert!(stats_text.contains("gotcha"), "{stats_text}");
+        assert!(stats_text.contains("\"last_quality\""), "{stats_text}");
     }
 
     #[test]
