@@ -463,7 +463,11 @@ pub fn review(v: &Vault, id: &str, reviewer: &str) -> Result<Mission> {
     }
     // The constitution gate runs before any reviewer turn: a pull request that breaks a law goes
     // back to its implementer with the findings, through the same reject path as a reviewer.
-    let findings = crate::constitution_gate::check_diff_for(&diff, &crate::missions::kind(id));
+    let findings = crate::constitution_gate::check_diff_in(
+        &diff,
+        &crate::missions::kind(id),
+        crate::constitution_gate::has_design_contract(&dir),
+    );
     if !findings.is_empty() {
         let note = crate::constitution_gate::note(&findings);
         let _ = crate::agent_log::record(&crate::agent_log::NewEvent {
@@ -613,7 +617,15 @@ pub fn merge(id: &str, allowlisted: bool) -> Result<String> {
     let green = crate::github::pr_checks_green(&repo, number).unwrap_or(false);
     let mut blockers = missions::merge_blockers(&m, green, allowlisted);
     // The gate again, on the diff as it is now: commits pushed after the review are judged too.
-    match crate::constitution_gate::check_pr_for(&repo, number, &crate::missions::kind(&m.id)) {
+    let has_design = project_dir(&m.repo)
+        .map(|d| crate::constitution_gate::has_design_contract(&d))
+        .unwrap_or(false);
+    match crate::constitution_gate::check_pr_for_design(
+        &repo,
+        number,
+        &crate::missions::kind(&m.id),
+        has_design,
+    ) {
         Ok(f) if f.is_empty() => {}
         Ok(f) => blockers.push(format!(
             "constitution gate: {}",

@@ -56,7 +56,10 @@ The audit that drove the current revamp, with the ranked fixes and their order, 
 ## Rules for new code
 
 - Use the semantic tokens and the type scale. Do not add hex values or `text-[Npx]` sizes in
-  components; `npm run build` will not stop you, review should.
+  components; when a repository has a root `DESIGN.md`, the constitution gate rejects added
+  hard-coded hex colors in stylesheets, markup and component sources (CSS custom property
+  definitions on their own line, token files and comment-only lines are exempt), and review
+  should catch the rest.
 - A new surface that is not covered by a token gets a token in `src/index.css` with both a dark
   and a light value, in the same change.
 - Check both themes before merging UI work.
