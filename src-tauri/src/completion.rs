@@ -178,6 +178,9 @@ fn pause_stranded(v: &Vault, g: &Goal, blockers: &[Mission], out: &mut Outcome) 
         }
     }
     let _ = goals::write_note(v, &g.id);
+    if let Err(e) = crate::goal_outcome::record(v, &g.id) {
+        eprintln!("completion: outcome note of {} failed: {e:#}", g.id);
+    }
     out.paused.push(g.id.clone());
     Ok(())
 }
@@ -559,6 +562,11 @@ fn verify(v: &Vault, g: &Goal, ms: &[Mission], out: &mut Outcome) -> Result<()> 
             "stop",
         )?;
         out.escalated.push(e.id);
+        let _ = goals::write_note(v, &g.id);
+        if let Err(e) = crate::goal_outcome::record(v, &g.id) {
+            eprintln!("completion: outcome note of {} failed: {e:#}", g.id);
+        }
+        return Ok(());
     } else {
         let m = fix_mission(g, &failed)?;
         goals::set_status(
@@ -615,6 +623,9 @@ fn finish_goal(
     goals::set_status(&g.id, from, "done", "Every done check passed.")?;
     let _ = goals::write_note(v, &g.id);
     remember(v, g, &text);
+    if let Err(e) = crate::goal_outcome::record(v, &g.id) {
+        eprintln!("completion: outcome note of {} failed: {e:#}", g.id);
+    }
     if !cfg!(test) {
         let _ = crate::notion::publish(v, false);
         crate::notion_goals::refresh(v);
