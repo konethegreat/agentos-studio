@@ -16,6 +16,12 @@ fn main() {
             &args,
         ));
     }
+    if args
+        .iter()
+        .any(|a| a == agentos_studio_lib::a2a::SERVE_FLAG)
+    {
+        std::process::exit(agentos_studio_lib::a2a::run_from_args(&args));
+    }
     if args.iter().any(|a| a == "--mcp-stdio" || a == "--check") {
         std::process::exit(agentos_studio_lib::mcp_stdio::run_from_args(&args));
     }
