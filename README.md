@@ -763,7 +763,9 @@ A mission is a durable unit of work that can authorise a merge, and a chat never
 Mission Control with a repository, a goal and acceptance criteria, pick a role (planner, implementer,
 reviewer, gatekeeper, memory), a provider (Claude subscription, Antigravity subscription or metered
 OpenRouter) and a budget. Queue it, dispatch it to the Agent Bus, and when the work comes back a
-second agent approves or rejects it with a note. Approval is refused when the reviewer is the
+second agent approves or rejects it with a note. The reviewer prompt carries the diff with a
+file-level stat, the CI check list, bounded tails of failing check logs (1,500 characters per
+failing run, 4,000 in total) and the verify result. Approval is refused when the reviewer is the
 implementer, and the merge gate reports every reason a merge is not allowed.
 
 The design, including the cost model and the status machine, is in [`docs/AUTOMATIONS.md`](docs/AUTOMATIONS.md).
