@@ -127,6 +127,34 @@ bounded report under "Screenshot QA report". The findings are evidence for the r
 automatic reject. Without `.agentos/qa.json` the report says the audit was not configured. The
 configuration fields are in [AUTOMATIONS.md](AUTOMATIONS.md), Review gate.
 
+## A2A read-only endpoint
+
+The hub keeps its MCP stdio surface for agents and also answers Agent2Agent (A2A 0.3.0) callers
+over HTTP on loopback. The desktop app starts the listener on `127.0.0.1:47824` when its GUI
+opens; `agentos-studio --a2a-serve --a2a-port <port> --vault <path>` runs it alone. It binds
+loopback only and closes every connection after one request.
+
+- `GET /.well-known/agent-card.json` (and `/.well-known/agent.json`) returns the AgentCard: name
+  `AgentOS-Hub`, `url`, `protocolVersion` `0.3.0`, transport `JSONRPC`, and ten skills tagged
+  `read-only`. It is public, like any A2A card.
+- `POST /` accepts one JSON-RPC 2.0 request. The only method is `message/send`; its `message`
+  carries either a data part `{skill, arguments}` or a text part `skill {json arguments}`. The
+  answer is an agent message whose data part is `{ok: true, data: ...}` or
+  `{ok: false, error: {code, message}}`.
+- Every call needs `Authorization: Bearer <token>` naming a registered `AGENTOS_HUB_TOKEN`. The
+  token is checked before the body is validated, and the token's agent is the caller.
+- The six goal and mission skills (`studio_status`, `list_goals`, `get_goal`, `list_missions`,
+  `get_mission`, `list_notices`) run through `studio_read::execute`, the same path as the MCP
+  tools. The four memory skills (`recall`, `memory_stats`, `search_shared_memory`,
+  `project_brief`) run through `mcp_stdio::call_tool` as the token's agent, so the per-tool
+  policies still apply. Any other skill is refused with `-32602` and the available list. No write
+  tool (`delegate_task`, `remember`, `complete_task`, `handoff`, and the rest) is advertised or
+  reachable.
+
+Verified by the unit tests in `src-tauri/src/a2a.rs`: card contents, bearer parsing, loopback
+binding, token checks, goal and memory dispatch, refuse-write behaviour and JSON-RPC errors, all on
+an isolated temporary vault and store.
+
 ## Quota-aware assignment
 
 Queue a mission for agent `auto` and the router assigns the agent when it starts (the board's

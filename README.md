@@ -995,6 +995,8 @@ claude mcp add agentos-hub --scope user -- /path/to/agentos-studio --mcp-stdio -
 
 **Agent identity.** AgentOS Studio gives each agent its own token, set as `AGENTOS_HUB_TOKEN` in that agent's agentos-hub entry, and keeps only the token's SHA-256. A verified agent claims, completes, delegates and remembers as itself only; a caller without a valid token is read-only (`agents`, `fetch_pending_tasks`, `search_shared_memory`, `recall`, `memory_stats`, `project_brief`, `whoami`). Studio provisions missing tokens at start-up.
 
+**A2A read-only endpoint.** The GUI also listens on loopback at `http://127.0.0.1:47824` for Agent2Agent (A2A 0.3.0) callers. The AgentCard at `GET /.well-known/agent-card.json` is public and advertises ten read-only skills: the six Store read tools and `recall`, `memory_stats`, `search_shared_memory` and `project_brief`. `POST /` accepts JSON-RPC 2.0 `message/send` with a data part `{skill, arguments}` or a text part `skill {json}`, and requires `Authorization: Bearer <token>` from a registered `AGENTOS_HUB_TOKEN`. Each skill runs through the same authorization path as the MCP tool of that name, and no write tool is advertised or dispatched. Run it without the GUI with `agentos-studio --a2a-serve --a2a-port 47824 --vault <path>`.
+
 Every state change regenerates the task section of `DASHBOARD.md`. Writes are atomic and guarded by a cross-process lock, so the GUI, the MCP server and other tools can share one vault safely. The file format is compatible with the original AgentOS Python server.
 
 ## Mission Control

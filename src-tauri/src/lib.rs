@@ -1,5 +1,6 @@
 //! AgentOS Studio: native control plane (Tauri GUI) and native MCP server (`--mcp-stdio`).
 
+pub mod a2a;
 pub mod acp;
 pub mod acp_host;
 pub mod agency;
@@ -180,6 +181,11 @@ pub fn run_gui() {
             let v = vault::Vault::new(&root);
             // Mission bookkeeping closes bus tasks in this vault; tests never reach this line.
             vault::set_live_root(root.clone());
+            // The read-only A2A endpoint listens on loopback for the life of the GUI process.
+            match crate::a2a::start(crate::a2a::DEFAULT_PORT, vault::Vault::new(&root)) {
+                Ok(port) => eprintln!("a2a: listening on http://127.0.0.1:{port}"),
+                Err(e) => eprintln!("a2a: not started: {e:#}"),
+            }
             if v.structure_ok().0 {
                 if let Err(e) = bus::start_watcher(handle.clone(), &st.bus, &root) {
                     eprintln!("vault watcher not started: {e:#}");
