@@ -519,6 +519,10 @@ pub struct TickReport {
     pub recovered: Vec<String>,
     /// Fix missions created for failing done checks.
     pub fix_missions: Vec<String>,
+    /// Stale pending bus tasks reassigned to a ready headless agent this pass.
+    pub bus_reassigned: Vec<String>,
+    /// Stale pending bus tasks that stayed with an unready agent, flagged in the digest.
+    pub bus_flagged: Vec<String>,
     /// The fleet pause switch is on: nothing new starts or merges this pass.
     pub paused: bool,
     /// The network is unreachable and no local model is pinned: nothing new starts this pass, and
@@ -726,6 +730,11 @@ pub fn tick(v: &Vault) -> TickReport {
     if let Some(e) = gp.errors.first() {
         report.error.get_or_insert_with(|| e.clone());
     }
+    // 1g. Bus rules: a pending task older than bus.stale_hours assigned to an agent that cannot
+    // take it moves to a ready headless agent, or stays and is flagged in the digest.
+    let br = crate::bus_rules::pass(v, store::now());
+    report.bus_reassigned = br.reassigned;
+    report.bus_flagged = br.flagged;
     let all = if report.merged.is_empty() && gp.applied.is_empty() && report.fix_missions.is_empty()
     {
         all
@@ -1030,6 +1039,9 @@ pub fn start_scheduler(vault_root: std::path::PathBuf) {
             let _ = crate::self_build::maybe_send_weekly_ship(crate::store::now());
             let goals_active = crate::goals::any_active();
             if !enabled() && !goals_active {
+                // With automations off the bus rules still catch a stale queue: a task assigned
+                // to an agent that cannot take it moves to a ready headless one after a day.
+                let _ = crate::bus_rules::pass(&Vault::new(&vault_root), crate::store::now());
                 keep_awake(false);
                 continue;
             }
