@@ -103,6 +103,7 @@ pub mod retention;
 pub mod review_agent;
 pub mod router;
 pub mod routing;
+pub mod screenshot_qa;
 pub mod self_build;
 pub mod settings;
 pub mod setup_flow;
