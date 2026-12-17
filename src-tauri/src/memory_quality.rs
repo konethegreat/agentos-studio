@@ -237,7 +237,7 @@ fn repo_dir(repo: &str) -> Option<PathBuf> {
 
 fn load_notes(v: &Vault) -> Vec<Note> {
     let now = SystemTime::now();
-    memory_index::notes(v)
+    memory_index::notes_all(v)
         .unwrap_or_default()
         .into_iter()
         .filter_map(|row| {
@@ -1396,6 +1396,29 @@ mod tests {
         assert_eq!(changes[0].superseded_by.as_deref(), Some("Npm_ci_two"));
         let raw_a = fs::read_to_string(&a).unwrap();
         assert!(raw_a.contains("status: superseded"), "{raw_a}");
+        crate::memory_index::set_test_index_dir(None);
+    }
+
+    #[test]
+    fn a_quality_run_loads_every_note_past_the_memory_tab_cap() {
+        let d = tempfile::tempdir().unwrap();
+        let _g = crate::store::test_env_lock();
+        crate::memory_index::set_test_index_dir(Some(d.path().join("index")));
+        let v = Vault::new(d.path().join("vault"));
+        v.scaffold().unwrap();
+        let mem = v.root.join("03_Memory");
+        std::fs::create_dir_all(&mem).unwrap();
+        for i in 0..520 {
+            std::fs::write(
+                mem.join(format!("Note_{i:04}.md")),
+                format!("---\ntype: fact\nstatus: active\n---\n# Note {i}\n\nUnique body {i}.\n"),
+            )
+            .unwrap();
+        }
+        assert_eq!(memory_index::notes(&v).unwrap().len(), 500);
+        let all = memory_index::notes_all(&v).unwrap();
+        assert!(all.len() >= 520, "only {} notes loaded", all.len());
+        assert_eq!(load_notes(&v).len(), all.len());
         crate::memory_index::set_test_index_dir(None);
     }
 }
