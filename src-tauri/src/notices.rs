@@ -355,6 +355,31 @@ pub fn list_in(c: &Connection, now: i64) -> Result<Vec<Notice>> {
             open: true,
         });
     }
+    // A goal paused because its finished missions' pull requests are not merged: nothing runs
+    // until someone merges them, and the recorded reason names the pull requests.
+    let mut q = c.prepare("SELECT id FROM goals WHERE status = 'paused'")?;
+    let mut paused_goals = Vec::new();
+    for r in q.query_map([], |r| r.get::<_, String>(0))? {
+        let id = r?;
+        if let Some((at, detail)) = crate::completion::paused_reason_in(c, &id) {
+            paused_goals.push((id, at, detail));
+        }
+    }
+    drop(q);
+    for (id, at, detail) in paused_goals {
+        out.push(Notice {
+            id: format!("goal_stalled.{id}.{at}"),
+            entity_id: id.clone(),
+            repo: None,
+            kind: "goal_stalled".into(),
+            title: format!("Goal {id} is paused: its pull requests are not merged"),
+            detail: short(&detail, 140),
+            view: "goals".into(),
+            at,
+            unread: at > read_until,
+            open: true,
+        });
+    }
     // A finished mission whose pull request keeps failing to merge: the retry wait grows to a
     // day and never asks for help, so the owner has to see the conflict.
     let mut q = c.prepare(
@@ -1235,6 +1260,39 @@ mod tests {
         .unwrap();
         let notices = list_in(&c, t + 10).unwrap();
         assert!(notices.iter().all(|n| n.kind != "goal_stalled"));
+    }
+
+    #[test]
+    fn a_goal_paused_for_unmerged_pull_requests_names_them() {
+        let c = store::test_conn();
+        let t = 1_800_000_000;
+        c.execute(
+            "INSERT INTO goals (id, outcome, status, note, created_at, updated_at)
+             VALUES ('G-020', 'Ship release', 'paused', 'Pull requests wait to merge', ?1, ?2)",
+            params![t, t + 60],
+        )
+        .unwrap();
+        store::kv_set(
+            &c,
+            "goal.reason.G-020",
+            &format!(
+                r#"{{"at":{},"detail":"Pull requests wait to merge: M-020 https://github.com/o/r/pull/7 (2 failed merge attempts: conflict in README.md)"}}"#,
+                t + 60
+            ),
+        )
+        .unwrap();
+        let notices = list_in(&c, t + 100).unwrap();
+        let paused: Vec<_> = notices
+            .iter()
+            .filter(|n| n.kind == "goal_stalled")
+            .collect();
+        assert_eq!(paused.len(), 1);
+        assert_eq!(paused[0].entity_id, "G-020");
+        assert_eq!(paused[0].view, "goals");
+        assert!(paused[0].title.contains("not merged"));
+        assert!(paused[0].detail.contains("M-020"));
+        assert_eq!(paused[0].at, t + 60);
+        assert!(paused[0].open && paused[0].unread);
     }
 
     #[test]

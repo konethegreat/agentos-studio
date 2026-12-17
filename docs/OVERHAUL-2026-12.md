@@ -120,3 +120,10 @@ its MCP surface for agents and exposes read-only goal and memory endpoints as th
 One branch and one pull request per numbered item, conventional commit, tests run with `-j 2`,
 squash merge after self-review, docs updated in the same pull request. Track landed items by
 changing their state here from planned to shipped with the PR number.
+
+## Status
+
+| Item | State |
+|---|---|
+| 1.1 Score a missing `complete_task` | shipped (#302) |
+| 1.2 Goal reconciliation | shipped in this branch |
