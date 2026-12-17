@@ -973,6 +973,7 @@ claude mcp add agentos-hub --scope user -- /path/to/agentos-studio --mcp-stdio -
 | `write_shared_memory(topic, content, category, type?)` | Create or append a note in `03_Memory/`. Only `type=decision` (the default) reaches `DECISION_LOG.md` |
 | `search_shared_memory(query)` | Simple keyword search across `01_Projects/` and `03_Memory/` |
 | `recall(query, repo?, k=8, max_tokens=1500)` | Ranked recall from the FTS5 index: bm25 plus recency and wikilink in-degree, superseded notes last, chunks with path and line |
+| `memory_stats()` | Vault memory health: note counts by kind, status and category, superseded notes, connected near-duplicate groups, stale references and the last recorded quality run |
 | `remember(type, topic, content, supersedes?)` | Typed write: decision, fact, convention, episode or gotcha, with optional supersede |
 | `project_brief(repo)` | One page: purpose, stack, commands, open tasks, last five decisions, gotchas |
 | `whoami()` | Which agent this hub session belongs to, and whether it is verified or read-only |
@@ -988,7 +989,7 @@ claude mcp add agentos-hub --scope user -- /path/to/agentos-studio --mcp-stdio -
 
 **Reading the Studio store.** The six `studio_*` and `list_*`/`get_*` read tools let another agent see what Studio sees: goals, missions and notices, plus the server's own status. Each one requires a registered `AGENTOS_HUB_TOKEN` revalidated on every call, reads one existing SQLite snapshot with no writes and no runtime commands, and obeys the same per-tool policies as the rest of the hub. Listings return at most 100 rows per page and hand back a cursor for the next page. Errors come back as `INVALID_ARGUMENT`, `NOT_FOUND`, `FORBIDDEN`, `APPROVAL_REQUIRED` or `STORE_UNAVAILABLE`, never as a bare transport failure. These tools are only listed for a verified token, so an unverified caller never sees them.
 
-**Agent identity.** AgentOS Studio gives each agent its own token, set as `AGENTOS_HUB_TOKEN` in that agent's agentos-hub entry, and keeps only the token's SHA-256. A verified agent claims, completes, delegates and remembers as itself only; a caller without a valid token is read-only (`agents`, `fetch_pending_tasks`, `search_shared_memory`, `recall`, `project_brief`, `whoami`). Studio provisions missing tokens at start-up.
+**Agent identity.** AgentOS Studio gives each agent its own token, set as `AGENTOS_HUB_TOKEN` in that agent's agentos-hub entry, and keeps only the token's SHA-256. A verified agent claims, completes, delegates and remembers as itself only; a caller without a valid token is read-only (`agents`, `fetch_pending_tasks`, `search_shared_memory`, `recall`, `memory_stats`, `project_brief`, `whoami`). Studio provisions missing tokens at start-up.
 
 Every state change regenerates the task section of `DASHBOARD.md`. Writes are atomic and guarded by a cross-process lock, so the GUI, the MCP server and other tools can share one vault safely. The file format is compatible with the original AgentOS Python server.
 

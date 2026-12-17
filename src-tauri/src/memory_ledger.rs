@@ -83,6 +83,7 @@ pub fn classify(tool: &str) -> Option<(&'static str, &'static str)> {
     let read = matches!(
         name.as_str(),
         "recall"
+            | "memory_stats"
             | "search_shared_memory"
             | "project_brief"
             | "read_file"
@@ -115,7 +116,12 @@ pub fn classify(tool: &str) -> Option<(&'static str, &'static str)> {
     }
     let target = if matches!(
         name.as_str(),
-        "recall" | "remember" | "write_shared_memory" | "search_shared_memory" | "project_brief"
+        "recall"
+            | "memory_stats"
+            | "remember"
+            | "write_shared_memory"
+            | "search_shared_memory"
+            | "project_brief"
     ) {
         "vault"
     } else {

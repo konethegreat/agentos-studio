@@ -83,6 +83,7 @@ struct Note {
     repo: Option<String>,
     topic: String,
     body: String,
+    categories: Vec<String>,
     protected: bool,
 }
 
@@ -253,6 +254,14 @@ fn load_notes(v: &Vault) -> Vec<Note> {
                 .map(str::to_string)
                 .or_else(|| doc_title(&doc))
                 .unwrap_or_else(|| row.title.clone());
+            let mut categories = doc.list("categories");
+            if categories.is_empty() {
+                categories.extend(
+                    doc.list("tags")
+                        .into_iter()
+                        .filter_map(|t| t.strip_prefix("memory/").map(str::to_string)),
+                );
+            }
             Some(Note {
                 rel: row.path,
                 slug,
@@ -261,6 +270,7 @@ fn load_notes(v: &Vault) -> Vec<Note> {
                 repo: doc.get("repo").map(str::to_string).or(row.repo),
                 topic,
                 body: doc.body,
+                categories,
                 protected: now
                     .duration_since(modified)
                     .map(|d| d < Duration::from_secs(PROTECT_SECS))
@@ -648,12 +658,9 @@ fn merge_unique_lines(v: &Vault, winner_rel: &str, loser_body: &str) -> Result<(
     Ok(())
 }
 
-fn duplicate_changes(
-    v: &Vault,
-    notes: &[Note],
-    dry_run: bool,
-    marked: &mut HashSet<String>,
-) -> Result<Vec<Change>> {
+/// Pairs of active notes of the same kind and repository whose wording overlaps heavily without
+/// opposing each other. Pure.
+fn duplicate_pairs(notes: &[Note]) -> Vec<(usize, usize)> {
     let mut groups: BTreeMap<(String, String), Vec<usize>> = BTreeMap::new();
     for (i, n) in notes.iter().enumerate() {
         if n.status != "active" || !matches!(n.kind.as_str(), "convention" | "gotcha" | "fact") {
@@ -668,54 +675,137 @@ fn duplicate_changes(
             for b_idx in a_idx + 1..ids.len() {
                 let (i, j) = (ids[a_idx], ids[b_idx]);
                 let (na, nb) = (&notes[i], &notes[j]);
-                if marked.contains(&na.rel) || marked.contains(&nb.rel) {
-                    continue;
-                }
                 if opposition(&na.body, &nb.body) {
                     continue;
                 }
-                let sim = jaccard_similarity(&na.body, &nb.body);
-                if sim < 0.60 {
-                    continue;
+                if jaccard_similarity(&na.body, &nb.body) >= 0.60 {
+                    out.push((i, j));
                 }
-                let (winner, loser) = if na.protected != nb.protected {
-                    if na.protected {
-                        (na, nb)
-                    } else {
-                        (nb, na)
-                    }
-                } else if na.body.len() >= nb.body.len() {
-                    (na, nb)
-                } else {
-                    (nb, na)
-                };
-                let reason = format!(
-                    "Near-duplicate of [[{}]] ({:.0}% overlap)",
-                    winner.slug,
-                    sim * 100.0
-                );
-                let mut written = false;
-                if !loser.protected && !dry_run {
-                    if !winner.protected {
-                        merge_unique_lines(v, &winner.rel, &loser.body)?;
-                    }
-                    supersede(v, &loser.rel, Some(&winner.slug), &reason)?;
-                    written = true;
-                    marked.insert(loser.rel.clone());
-                }
-                out.push(Change {
-                    note: loser.slug.clone(),
-                    path: loser.rel.clone(),
-                    kind: "duplicate".into(),
-                    superseded_by: Some(winner.slug.clone()),
-                    reason,
-                    written,
-                    protected: loser.protected,
-                });
             }
         }
     }
+    out
+}
+
+/// Number of connected near-duplicate groups among active notes.
+fn near_duplicate_groups(notes: &[Note]) -> usize {
+    let mut adj: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (a, b) in duplicate_pairs(notes) {
+        adj.entry(a).or_default().push(b);
+        adj.entry(b).or_default().push(a);
+    }
+    let mut seen = HashSet::new();
+    let mut groups = 0;
+    for &start in adj.keys() {
+        if !seen.insert(start) {
+            continue;
+        }
+        groups += 1;
+        let mut stack = vec![start];
+        while let Some(n) = stack.pop() {
+            for &next in adj.get(&n).into_iter().flatten() {
+                if seen.insert(next) {
+                    stack.push(next);
+                }
+            }
+        }
+    }
+    groups
+}
+
+fn duplicate_changes(
+    v: &Vault,
+    notes: &[Note],
+    dry_run: bool,
+    marked: &mut HashSet<String>,
+) -> Result<Vec<Change>> {
+    let mut out = Vec::new();
+    for (i, j) in duplicate_pairs(notes) {
+        let (na, nb) = (&notes[i], &notes[j]);
+        if marked.contains(&na.rel) || marked.contains(&nb.rel) {
+            continue;
+        }
+        let sim = jaccard_similarity(&na.body, &nb.body);
+        let (winner, loser) = if na.protected != nb.protected {
+            if na.protected {
+                (na, nb)
+            } else {
+                (nb, na)
+            }
+        } else if na.body.len() >= nb.body.len() {
+            (na, nb)
+        } else {
+            (nb, na)
+        };
+        let reason = format!(
+            "Near-duplicate of [[{}]] ({:.0}% overlap)",
+            winner.slug,
+            sim * 100.0
+        );
+        let mut written = false;
+        if !loser.protected && !dry_run {
+            if !winner.protected {
+                merge_unique_lines(v, &winner.rel, &loser.body)?;
+            }
+            supersede(v, &loser.rel, Some(&winner.slug), &reason)?;
+            written = true;
+            marked.insert(loser.rel.clone());
+        }
+        out.push(Change {
+            note: loser.slug.clone(),
+            path: loser.rel.clone(),
+            kind: "duplicate".into(),
+            superseded_by: Some(winner.slug.clone()),
+            reason,
+            written,
+            protected: loser.protected,
+        });
+    }
     Ok(out)
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MemoryStats {
+    pub total: usize,
+    pub by_kind: BTreeMap<String, usize>,
+    pub by_status: BTreeMap<String, usize>,
+    pub by_category: BTreeMap<String, usize>,
+    pub superseded: usize,
+    pub near_duplicate_groups: usize,
+    pub stale_references: usize,
+    pub last_quality: Option<MemoryQualityReport>,
+}
+
+/// Vault memory statistics: counts over every indexed note, live near-duplicate groups, and the
+/// stale-reference count and report of the last recorded quality run.
+pub fn stats(v: &Vault) -> MemoryStats {
+    let notes = load_notes(v);
+    let mut by_kind = BTreeMap::new();
+    let mut by_status = BTreeMap::new();
+    let mut by_category = BTreeMap::new();
+    let mut superseded = 0;
+    for n in &notes {
+        *by_kind.entry(n.kind.clone()).or_insert(0) += 1;
+        *by_status.entry(n.status.clone()).or_insert(0) += 1;
+        if n.status == "superseded" {
+            superseded += 1;
+        }
+        for c in &n.categories {
+            *by_category.entry(c.clone()).or_insert(0) += 1;
+        }
+    }
+    let last_quality = last_report();
+    let stale_references = last_quality.as_ref().map(|r| r.stale.len()).unwrap_or(0);
+    MemoryStats {
+        total: notes.len(),
+        by_kind,
+        by_status,
+        by_category,
+        superseded,
+        near_duplicate_groups: near_duplicate_groups(&notes),
+        stale_references,
+        last_quality,
+    }
 }
 
 fn run_with(v: &Vault, dry_run: bool, turn: &Turn<'_>) -> Result<MemoryQualityReport> {
@@ -1420,5 +1510,67 @@ mod tests {
         assert!(all.len() >= 520, "only {} notes loaded", all.len());
         assert_eq!(load_notes(&v).len(), all.len());
         crate::memory_index::set_test_index_dir(None);
+    }
+
+    #[test]
+    fn stats_count_notes_by_kind_status_category_and_duplicates() {
+        let d = tempfile::tempdir().unwrap();
+        let _g = crate::store::test_env_lock();
+        crate::store::set_test_db(Some(d.path().join("studio.db")));
+        crate::memory_index::set_test_index_dir(Some(d.path().join("index")));
+        let v = Vault::new(d.path().join("vault"));
+        v.scaffold().unwrap();
+        let mem = v.root.join("03_Memory");
+        std::fs::create_dir_all(&mem).unwrap();
+        std::fs::write(
+            mem.join("Alpha.md"),
+            "---\ntype: fact\nstatus: active\ncategories: [architecture]\nrepo: demo\n---\n# Alpha\n\nAlways run npm ci in CI workflows so lockfile stays exact and fast.\n",
+        )
+        .unwrap();
+        std::fs::write(
+            mem.join("Beta.md"),
+            "---\ntype: fact\nstatus: active\ncategories: [architecture]\nrepo: demo\n---\n# Beta\n\nAlways run npm ci in CI workflows so lockfile stays exact and fast and clean.\n",
+        )
+        .unwrap();
+        std::fs::write(
+            mem.join("Old.md"),
+            "---\ntype: gotcha\nstatus: superseded\ncategories: [build]\n---\n# Old\n\nOld note.\n",
+        )
+        .unwrap();
+        let before = stats(&v);
+        assert_eq!(before.total, 5);
+        assert_eq!(before.by_kind.get("fact"), Some(&4));
+        assert_eq!(before.by_kind.get("gotcha"), Some(&1));
+        assert_eq!(before.by_status.get("superseded"), Some(&1));
+        assert_eq!(before.superseded, 1);
+        assert_eq!(before.by_category.get("architecture"), Some(&2));
+        assert_eq!(before.by_category.get("build"), Some(&1));
+        assert_eq!(before.near_duplicate_groups, 1);
+        assert_eq!(before.stale_references, 0);
+        assert!(before.last_quality.is_none());
+
+        let report = MemoryQualityReport {
+            ran_at: "2026-12-17 10:00".into(),
+            dry_run: true,
+            scanned: 5,
+            stale: vec![Change {
+                note: "Gamma".into(),
+                path: "03_Memory/Gamma.md".into(),
+                kind: "stale".into(),
+                superseded_by: None,
+                reason: "repo no longer has `src/gone.rs`".into(),
+                written: false,
+                protected: true,
+            }],
+            ..Default::default()
+        };
+        let c = store::open().unwrap();
+        store::kv_set(&c, LAST_RUN_KEY, &serde_json::to_string(&report).unwrap()).unwrap();
+        drop(c);
+        let after = stats(&v);
+        assert_eq!(after.stale_references, 1);
+        assert_eq!(after.last_quality.as_ref().map(|r| r.scanned), Some(5));
+        crate::memory_index::set_test_index_dir(None);
+        crate::store::set_test_db(None);
     }
 }
