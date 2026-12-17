@@ -804,6 +804,45 @@ pub fn pr_status(repo: &str, number: u64) -> Result<String> {
         .to_uppercase())
 }
 
+/// Parse `gh pr view --json mergeable,files`. Some(files) when GitHub reports the branch conflicts
+/// with its base, None when it is mergeable or has not computed mergeability yet. Pure.
+pub fn parse_conflict_files(json: &str) -> Option<Vec<String>> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    if v.get("mergeable").and_then(Value::as_str) != Some("CONFLICTING") {
+        return None;
+    }
+    let files = v
+        .get("files")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|f| f.get("path").and_then(Value::as_str).map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(files)
+}
+
+/// The pull request's files when its branch conflicts with the base, None when it does not.
+pub fn pr_conflict_files(repo: &str, number: u64) -> Result<Option<Vec<String>>> {
+    let r = repo_arg(repo)?;
+    let n = number.to_string();
+    let out = gh(
+        &[
+            "pr",
+            "view",
+            n.as_str(),
+            "-R",
+            r,
+            "--json",
+            "mergeable,files",
+        ],
+        None,
+        None,
+    )?;
+    Ok(parse_conflict_files(&out))
+}
+
 pub fn pr_title_and_body(repo: &str, number: u64) -> Result<(String, String)> {
     let r = repo_arg(repo)?;
     let n = number.to_string();
@@ -1139,5 +1178,24 @@ mod tests {
         assert!(head.ends_with("(output trimmed)"));
         let tail = clip(s, true);
         assert!(tail.starts_with("(earlier output trimmed)"));
+    }
+
+    #[test]
+    fn a_conflicting_pull_request_reports_its_files() {
+        let conflicting =
+            r#"{"mergeable":"CONFLICTING","files":[{"path":"src/lib.rs"},{"path":"README.md"}]}"#;
+        assert_eq!(
+            parse_conflict_files(conflicting),
+            Some(vec!["src/lib.rs".to_string(), "README.md".to_string()])
+        );
+        let clean = r#"{"mergeable":"MERGEABLE","files":[{"path":"src/lib.rs"}]}"#;
+        assert_eq!(parse_conflict_files(clean), None);
+        let unknown = r#"{"mergeable":"UNKNOWN","files":[]}"#;
+        assert_eq!(parse_conflict_files(unknown), None);
+        assert_eq!(
+            parse_conflict_files(r#"{"mergeable":"CONFLICTING","files":[]}"#),
+            Some(Vec::new())
+        );
+        assert_eq!(parse_conflict_files("not json"), None);
     }
 }

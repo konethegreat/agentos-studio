@@ -63,6 +63,12 @@ pub fn merge_outcome(id: &str) -> Option<String> {
 /// tried again after 5 minutes, then 30, 2 hours, 12 hours, and once a day after that.
 pub const MERGE_RETRY_DELAYS_MIN: [i64; 5] = [5, 30, 120, 720, 1440];
 
+/// At most this many conflict fix missions are created for one mission.
+pub const CONFLICT_FIX_MAX: u32 = 2;
+
+/// Minimum time between two conflict fix missions for the same mission.
+pub const CONFLICT_FIX_INTERVAL_SECS: i64 = 60 * 60;
+
 /// kv key for failed merges of a mission: `<attempts>:<epoch of the last attempt>:<reason>`.
 /// Separate from `merge_outcome`, which only records decided outcomes (merged, skipped, closed):
 /// a failed merge leaves the work unmerged, so the mission does not count as settled.
@@ -451,6 +457,18 @@ fn try_merge(v: &Vault, m: &Mission, p: &mut Pass) -> Result<()> {
         }
         _ => {}
     }
+    // A conflicting pull request past its first merge backoff gets a fix mission on its own
+    // branch, at most one an hour and two per mission. After the cap the merge attempt runs and
+    // fails so the existing stuck escalation stands.
+    let (attempts, _, _) = merge_fail_state(&m.id);
+    if attempts >= 1 {
+        if let Ok(Some(files)) = crate::github::pr_conflict_files(&repo, number) {
+            let branch = crate::github::pr_head_branch(&repo, number)?;
+            if !conflict_step(m, &repo, number, &branch, &files)? {
+                return Ok(());
+            }
+        }
+    }
     let runs = crate::github::pr_check_runs(&repo, number)?;
     match crate::github::ci_state(&runs) {
         crate::github::Ci::Green => {}
@@ -541,6 +559,133 @@ pub fn fix_goal(
         checks.join("\n"),
         log.trim()
     )
+}
+
+/// kv key for conflict fix missions of a mission:
+/// `<count>:<epoch of the last creation>:<fix mission id>`.
+pub fn conflict_fix_key(id: &str) -> String {
+    format!("conflict.fix.{id}")
+}
+
+/// Parse a `conflict.fix.<id>` value. Pure.
+pub fn parse_conflict_fix(raw: &str) -> (u32, Option<i64>, Option<String>) {
+    let mut parts = raw.splitn(3, ':');
+    let count = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let at = parts.next().and_then(|s| s.parse().ok());
+    let fix = parts.next().filter(|s| !s.is_empty()).map(String::from);
+    (count, at, fix)
+}
+
+/// What a conflicting pull request needs next. Pure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConflictFix {
+    /// A fix mission is working on the branch, or one was created less than an hour ago.
+    Wait,
+    /// Create a fix mission that resolves the conflict on the same branch.
+    Create,
+    /// The cap is spent: let the ordinary merge attempt fail so the stuck escalation stands.
+    Merge,
+}
+
+pub fn conflict_fix_next(
+    count: u32,
+    last_at: Option<i64>,
+    fix_status: Option<&str>,
+    now: i64,
+) -> ConflictFix {
+    if matches!(
+        fix_status,
+        Some("queued") | Some("running") | Some("review") | Some("blocked")
+    ) {
+        return ConflictFix::Wait;
+    }
+    if count >= CONFLICT_FIX_MAX {
+        return ConflictFix::Merge;
+    }
+    if count > 0 && last_at.is_some_and(|t| now - t < CONFLICT_FIX_INTERVAL_SECS) {
+        return ConflictFix::Wait;
+    }
+    ConflictFix::Create
+}
+
+/// The conflict fix mission's instructions: the branch to push to and the pull request's files.
+/// Pure.
+pub fn conflict_goal(m: &Mission, pr: &str, branch: &str, files: &[String]) -> String {
+    let list = if files.is_empty() {
+        "- (the pull request file list could not be read)".to_string()
+    } else {
+        files
+            .iter()
+            .map(|f| format!("- {f}"))
+            .collect::<Vec<String>>()
+            .join("\n")
+    };
+    format!(
+        "Resolve the merge conflict on {pr} (mission {}).\n\nThe pull request was approved, but its branch conflicts with the base branch and the merge did not go through. Update the pull request's own branch `{branch}`: fetch it, merge the base branch into it (or rebase onto it), resolve every conflict, keep the change the pull request is for, run the checks, then commit and `git push origin HEAD:{branch}`. Do not open a new pull request and do not merge. Put {pr} in your complete_task summary.\n\nFiles in the pull request:\n{}",
+        m.id, list
+    )
+}
+
+fn conflict_fix_state(id: &str) -> (u32, Option<i64>, Option<String>) {
+    parse_conflict_fix(&kv_get(&conflict_fix_key(id)).unwrap_or_default())
+}
+
+/// A conflicting pull request gets a fix mission on its own branch, at most one an hour and two
+/// per mission. Returns true when the ordinary merge attempt should go ahead. A fix mission is
+/// created in the same shape as the CI fix mission and attached to the same goal.
+fn conflict_step(
+    m: &Mission,
+    repo: &str,
+    number: u64,
+    branch: &str,
+    files: &[String],
+) -> Result<bool> {
+    let now = store::now();
+    let (count, last, fix_id) = conflict_fix_state(&m.id);
+    let fix_status = fix_id
+        .as_deref()
+        .and_then(|id| missions::get(id).ok().flatten())
+        .map(|f| f.status);
+    match conflict_fix_next(count, last, fix_status.as_deref(), now) {
+        ConflictFix::Wait => Ok(false),
+        ConflictFix::Merge => Ok(true),
+        ConflictFix::Create => {
+            let pr = repo_pr(repo, number);
+            let url = m.pr_url.clone().unwrap_or_else(|| pr.clone());
+            let text = conflict_goal(m, &url, branch, files);
+            let fix = crate::router::create_mission(
+                &m.repo,
+                &text,
+                &format!(
+                    "The merge conflict on {url} is resolved on the same branch, and the change is limited to resolving it."
+                ),
+                "implementer",
+                crate::assign::AUTO,
+                "",
+                "",
+                m.budget_usd,
+            )?;
+            if let Some(g) = goals::goal_of(&m.id) {
+                goals::attach(&g, &fix.id)?;
+            }
+            kv_set(
+                &conflict_fix_key(&m.id),
+                &format!("{}:{now}:{}", count + 1, fix.id),
+            );
+            let _ = crate::agent_log::record(&crate::agent_log::NewEvent {
+                mission_id: Some(&m.id),
+                kind: "note",
+                from_agent: "agentos-studio",
+                summary: &format!(
+                    "pull request {pr} conflicts with its base; created fix mission {}",
+                    fix.id
+                ),
+                detail: &files.join("\n"),
+                ..Default::default()
+            });
+            Ok(false)
+        }
+    }
 }
 
 fn heal(
@@ -1003,6 +1148,99 @@ mod tests {
         assert!(g.contains("Do not open a new pull request"));
         assert!(g.contains("- build-and-test: FAILURE https://github.com/o/r/actions/runs/7/job/8"));
         assert!(g.contains("assert failed: 2 != 3"));
+    }
+
+    #[test]
+    fn a_conflicting_pull_request_gets_at_most_two_fix_missions_an_hour_apart() {
+        let now = 1_800_000_000;
+        assert_eq!(conflict_fix_next(0, None, None, now), ConflictFix::Create);
+        assert_eq!(
+            conflict_fix_next(1, Some(now - 10), Some("queued"), now),
+            ConflictFix::Wait
+        );
+        assert_eq!(
+            conflict_fix_next(1, Some(now - 10), Some("running"), now),
+            ConflictFix::Wait
+        );
+        assert_eq!(
+            conflict_fix_next(1, Some(now - 10), Some("done"), now),
+            ConflictFix::Wait,
+            "one an hour"
+        );
+        assert_eq!(
+            conflict_fix_next(1, Some(now - 3600), Some("done"), now),
+            ConflictFix::Create
+        );
+        assert_eq!(
+            conflict_fix_next(2, Some(now - 7200), Some("done"), now),
+            ConflictFix::Merge,
+            "the cap is two"
+        );
+        assert_eq!(
+            conflict_fix_next(5, Some(now - 7200), None, now),
+            ConflictFix::Merge
+        );
+        assert_eq!(
+            parse_conflict_fix("2:100:M-009"),
+            (2, Some(100), Some("M-009".to_string()))
+        );
+        assert_eq!(parse_conflict_fix(""), (0, None, None));
+        let g = conflict_goal(
+            &missions_test_mission(),
+            "https://github.com/o/r/pull/9",
+            "agentos/M-001",
+            &["src/lib.rs".to_string()],
+        );
+        assert!(g.contains("git push origin HEAD:agentos/M-001"));
+        assert!(g.contains("Do not open a new pull request"));
+        assert!(g.contains("- src/lib.rs"));
+    }
+
+    #[test]
+    fn a_persistent_conflict_creates_one_fix_mission_per_conflict_up_to_the_cap() {
+        let d = tempfile::tempdir().unwrap();
+        let _g = crate::store::test_env_lock();
+        crate::store::set_test_db(Some(d.path().join("studio.db")));
+        let m = missions_test_mission();
+        let files = vec!["src/lib.rs".to_string()];
+        let count = || missions::list(50).unwrap().len();
+        assert_eq!(count(), 0);
+        assert!(!conflict_step(&m, "o/r", 9, "agentos/M-001", &files).unwrap());
+        assert_eq!(count(), 1, "the first conflict creates one fix mission");
+        let (n, last, fix1) = conflict_fix_state(&m.id);
+        assert_eq!(n, 1);
+        assert!(last.is_some());
+        let fix1 = fix1.unwrap();
+        let text = missions::get(&fix1).unwrap().unwrap().goal;
+        assert!(text.contains("git push origin HEAD:agentos/M-001"));
+        assert!(text.contains("- src/lib.rs"));
+        // While the fix mission is queued, nothing new is created.
+        assert!(!conflict_step(&m, "o/r", 9, "agentos/M-001", &files).unwrap());
+        assert_eq!(count(), 1);
+        // The fix finished and the conflict is still there: wait for the hour.
+        let c = store::open().unwrap();
+        c.execute("UPDATE missions SET status = 'done' WHERE id = ?1", [&fix1])
+            .unwrap();
+        assert!(!conflict_step(&m, "o/r", 9, "agentos/M-001", &files).unwrap());
+        assert_eq!(count(), 1);
+        // An hour after the first fix mission, the second conflict creates exactly one more.
+        let old = store::now() - CONFLICT_FIX_INTERVAL_SECS - 60;
+        store::kv_set(&c, &conflict_fix_key(&m.id), &format!("1:{old}:{fix1}")).unwrap();
+        assert!(!conflict_step(&m, "o/r", 9, "agentos/M-001", &files).unwrap());
+        assert_eq!(count(), 2, "the second conflict creates one mission");
+        let (n, _, fix2) = conflict_fix_state(&m.id);
+        assert_eq!(n, 2);
+        let fix2 = fix2.unwrap();
+        c.execute("UPDATE missions SET status = 'done' WHERE id = ?1", [&fix2])
+            .unwrap();
+        store::kv_set(&c, &conflict_fix_key(&m.id), &format!("2:{old}:{fix2}")).unwrap();
+        assert!(
+            conflict_step(&m, "o/r", 9, "agentos/M-001", &files).unwrap(),
+            "after the cap the merge attempt runs"
+        );
+        assert_eq!(count(), 2, "the cap holds");
+        drop(c);
+        crate::store::set_test_db(None);
     }
 
     fn missions_test_mission() -> Mission {
