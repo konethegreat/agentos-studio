@@ -217,7 +217,8 @@ deliberately boring.
 - Each goal has a vault note (`01_Projects/Goals/<id>.md`) and a folder beside it with a note per
   mission and per decision and a JSON Canvas mission graph (`GOALS.md`, Obsidian views). Standalone
   missions have no note of their own; they are listed on the Notion missions page.
-- Publish writes the decision summary, the latest digest, task status, missions, fleet and goals
+- Publish writes the decision summary, the latest digest, task status, missions, fleet, goals, the
+  fleet doctor verdict and the memory quality summary
   pages. Three things come back from Notion, each narrow: the Inbox database, proposals and cancels
   on the missions board, and proposals and Decision answers on the goals board (`NOTION.md`).
   Everything else Notion shows is owned by Studio and overwritten on the next sync.

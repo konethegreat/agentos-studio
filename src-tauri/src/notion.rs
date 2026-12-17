@@ -213,7 +213,74 @@ pub fn artifacts(v: &Vault) -> Vec<(String, String)> {
     }
     out.push(("AgentOS goals".into(), gs));
 
+    out.push((
+        "AgentOS fleet doctor".into(),
+        fleet_doctor_page(crate::fleet_doctor::status().as_ref()),
+    ));
+    out.push((
+        "AgentOS memory quality".into(),
+        memory_quality_page(crate::memory_quality::digest_line().as_deref()),
+    ));
+
     out
+}
+
+/// The fleet doctor verdict as a Notion page. Pure over the report, so the empty and filled
+/// shapes are tested without running a recovery pass.
+pub fn fleet_doctor_page(report: Option<&crate::fleet_doctor::FleetDoctorReport>) -> String {
+    let Some(r) = report else {
+        return "No fleet doctor verdict yet. Run the fleet doctor in Studio to record one.".into();
+    };
+    let at = chrono::DateTime::from_timestamp(r.checked_at, 0)
+        .map(|t| t.to_rfc3339())
+        .unwrap_or_default();
+    let mut s = format!(
+        "Fleet doctor verdict, checked {at}.\n\n- Diagnostic actions: {}\n- Stalled missions: {}\n- Idle repositories: {}\n",
+        r.diagnostic_actions.len(),
+        r.stalled_verdicts.len(),
+        r.idle_repos.len()
+    );
+    for a in &r.diagnostic_actions {
+        let mission = a
+            .mission_id
+            .as_deref()
+            .map(|m| format!(" (mission {m})"))
+            .unwrap_or_default();
+        s.push_str(&format!(
+            "- Task {} ({}): {}{mission}: {}\n",
+            a.task_id, a.kind, a.action, a.detail
+        ));
+    }
+    for v in &r.stalled_verdicts {
+        s.push_str(&format!(
+            "- {} in {} ({}, {} h): waiting on {}; action taken: {}; action needed: {}\n",
+            v.mission_id,
+            v.repo,
+            v.status,
+            v.stalled_hours,
+            v.waiting_on,
+            v.action_taken,
+            v.action_needed
+        ));
+    }
+    for i in &r.idle_repos {
+        s.push_str(&format!("- {} ({}) idle: {}\n", i.slug, i.path, i.reason));
+    }
+    if let Some(e) = &r.last_error {
+        s.push_str(&format!("- Last error: {e}\n"));
+    }
+    s
+}
+
+/// The last memory quality pass as a Notion page. Pure over the digest line.
+pub fn memory_quality_page(line: Option<&str>) -> String {
+    match line {
+        Some(l) => format!("Last memory quality pass.\n\n- {l}\n"),
+        None => {
+            "No memory quality pass recorded yet. Run it from Brain or turn on the weekly schedule."
+                .into()
+        }
+    }
 }
 
 fn week_ago() -> String {
@@ -689,6 +756,52 @@ mod tests {
         let body = &arts.iter().find(|(t, _)| t == "AgentOS digest").unwrap().1;
         assert!(body.starts_with("# Morning digest") && !body.contains("type: digest"));
         crate::store::set_test_db(None);
+    }
+
+    #[test]
+    fn fleet_doctor_and_memory_quality_pages_cover_empty_and_filled_reports() {
+        let empty = fleet_doctor_page(None);
+        assert!(empty.contains("No fleet doctor verdict yet"));
+        let report = crate::fleet_doctor::FleetDoctorReport {
+            checked_at: 1_800_000_000,
+            diagnostic_actions: vec![crate::fleet_doctor::DiagnosticAction {
+                task_id: "KT-1".into(),
+                mission_id: Some("M-002".into()),
+                kind: "repeated_failures".into(),
+                action: "retry".into(),
+                detail: "provider refused".into(),
+            }],
+            stalled_verdicts: vec![crate::fleet_doctor::StalledVerdict {
+                mission_id: "M-003".into(),
+                repo: "agentos-sandbox-1".into(),
+                status: "running".into(),
+                stalled_hours: 8,
+                waiting_on: "the worker".into(),
+                action_taken: "recorded verdict".into(),
+                action_needed: "restart the worker".into(),
+            }],
+            idle_repos: vec![crate::fleet_doctor::IdleRepoReport {
+                slug: "agentos-sandbox-2".into(),
+                path: "C:/sandbox".into(),
+                reason: "no open work".into(),
+            }],
+            last_error: Some("one repo could not be read".into()),
+        };
+        let page = fleet_doctor_page(Some(&report));
+        assert!(page.contains("- Diagnostic actions: 1"));
+        assert!(page.contains("- Stalled missions: 1"));
+        assert!(page.contains("- Idle repositories: 1"));
+        assert!(
+            page.contains("Task KT-1 (repeated_failures): retry (mission M-002): provider refused")
+        );
+        assert!(page.contains("M-003 in agentos-sandbox-1 (running, 8 h)"));
+        assert!(page.contains("agentos-sandbox-2 (C:/sandbox) idle: no open work"));
+        assert!(page.contains("- Last error: one repo could not be read"));
+
+        assert!(memory_quality_page(None).contains("No memory quality pass recorded yet"));
+        let line = "Memory quality 2026-12-17T06:00:00Z: 1200 notes scanned, 3 stale, 1 duplicate, 0 contradictory, 4 superseded";
+        let page = memory_quality_page(Some(line));
+        assert!(page.contains(line));
     }
 
     #[test]

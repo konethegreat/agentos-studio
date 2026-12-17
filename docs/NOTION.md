@@ -9,7 +9,8 @@ The vault stays the source of truth for notes; Studio stays the source of truth 
 ## Publish (out)
 
 **Publish** in Memory writes these pages under the parent page: the decision summary (the last
-seven days of `DECISION_LOG.md`), task status, missions, the fleet, goals and the latest morning or
+seven days of `DECISION_LOG.md`), task status, missions, the fleet, goals, the fleet doctor verdict
+and the memory quality summary (from the last recorded quality pass), plus the latest morning or
 evening digest (without its frontmatter). Page titles are unique, because the ledger is keyed by
 title. Each page is tracked in a sync ledger with a content hash, so publishing
 unchanged content makes no request, and a changed page has its content replaced, not appended.
