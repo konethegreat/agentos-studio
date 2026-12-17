@@ -50,6 +50,7 @@ pub mod fleet_report;
 pub mod fork;
 pub mod github;
 pub mod goal_loop;
+pub mod goal_outcome;
 pub mod goal_supervisor;
 pub mod goal_views;
 pub mod goals;

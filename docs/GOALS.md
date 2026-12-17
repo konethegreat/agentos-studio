@@ -219,6 +219,27 @@ Markdown and JSON that works without Studio. Files Studio wrote carry
 `generated_by: agentos-studio`; when an id is handed out again after a cleanup, generated notes
 that no longer belong to the goal are removed and any other file in the folder is left alone.
 
+## Outcome ledger
+
+When a goal reaches `done`, `paused` or `failed`, Studio records one outcome line for it
+(`goal_outcome.rs`):
+
+- kv `goal.outcome.<id>` holds the outcome as JSON: outcome text, status, when it was written,
+  rounds (the first pass is 1, plus one per reopen), missions, merges, rejections, salvaged exits,
+  metered spend, duration and the implementer agents that worked under it.
+- The vault note `01_Projects/Goals/<id>-outcome.md` renders the same facts in plain Markdown,
+  beside the goal note and outside the goal folder so the folder's generated-file cleanup never
+  touches it. It carries `type: goal-outcome` and `generated_by: agentos-studio`.
+- One `goal.outcome` row goes to Reports: the title names the outcome and status, the body carries
+  the facts above and the goal's closing note.
+
+The ledger is idempotent: a repeated pass for the same status and goal update writes nothing, so
+one finish or pause produces one note and one report row. A goal that is reopened and paused again
+overwrites its ledger entry and adds a new report row. The data feeds two places: the agent cards
+(`agents` hub tool and Fleet > Agents) show finished goals per agent (`measured.goals_done`), and
+the weekly ship summary adds `Goals: N done, N paused, N failed.` for outcomes in the last 7 days.
+Deleting a goal removes its ledger entry.
+
 ## Budgets
 
 Three ceilings, each on metered spend only (flat subscriptions never count): a mission's budget

@@ -21,6 +21,7 @@ const KIND_LABEL: Record<string, string> = {
   "update.started": "Update started",
   "recovery.outage": "Dependency down",
   "recovery.replayed": "Recovered",
+  "goal.outcome": "Goal outcome",
 };
 
 const KIND_TONE: Record<string, string> = {

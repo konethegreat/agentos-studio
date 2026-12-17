@@ -128,8 +128,8 @@ pub fn run_candidate_release(repo_dir: &Path, version: &str) -> Result<Candidate
     )
 }
 
-/// B6.3: builds the weekly ship summary from receipts merged in the last 7 days.
-pub fn format_weekly_ship(receipts: &[crate::receipts::Receipt], now: i64) -> Option<String> {
+/// The weekly ship line without the call to action. Pure.
+fn weekly_ship_base(receipts: &[crate::receipts::Receipt], now: i64) -> Option<String> {
     let cutoff = now - WEEKLY_COOLDOWN_SECS;
     let recent: Vec<&crate::receipts::Receipt> =
         receipts.iter().filter(|r| r.at >= cutoff).collect();
@@ -146,9 +146,39 @@ pub fn format_weekly_ship(receipts: &[crate::receipts::Receipt], now: i64) -> Op
         .collect::<Vec<_>>()
         .join(", ");
     Some(format!(
-        "AgentOS Studio weekly ship: {} PR(s) merged ({breakdown}). Reply \"ship\" to tag.",
+        "AgentOS Studio weekly ship: {} PR(s) merged ({breakdown}).",
         recent.len()
     ))
+}
+
+/// B6.3: builds the weekly ship summary from receipts merged in the last 7 days.
+pub fn format_weekly_ship(receipts: &[crate::receipts::Receipt], now: i64) -> Option<String> {
+    Some(format!(
+        "{} Reply \"ship\" to tag.",
+        weekly_ship_base(receipts, now)?
+    ))
+}
+
+/// B6.3: the weekly ship summary plus the goals that finished, paused or failed in the last
+/// 7 days, read from the goal outcome ledger. Pure.
+pub fn format_weekly_ship_with_goals(
+    receipts: &[crate::receipts::Receipt],
+    outcomes: &[crate::goal_outcome::GoalOutcome],
+    now: i64,
+) -> Option<String> {
+    let mut msg = weekly_ship_base(receipts, now)?;
+    let cutoff = now - WEEKLY_COOLDOWN_SECS;
+    let recent: Vec<&crate::goal_outcome::GoalOutcome> =
+        outcomes.iter().filter(|o| o.at >= cutoff).collect();
+    if !recent.is_empty() {
+        let done = recent.iter().filter(|o| o.status == "done").count();
+        let paused = recent.iter().filter(|o| o.status == "paused").count();
+        let failed = recent.iter().filter(|o| o.status == "failed").count();
+        msg.push_str(&format!(
+            " Goals: {done} done, {paused} paused, {failed} failed."
+        ));
+    }
+    Some(format!("{msg} Reply \"ship\" to tag."))
 }
 
 /// B6.3: sends the weekly ship summary via `send_fn` if outside the 7-day cooldown.
@@ -165,7 +195,8 @@ where
         }
     }
     let receipts = crate::receipts::all()?;
-    let Some(msg) = format_weekly_ship(&receipts, now) else {
+    let outcomes = crate::goal_outcome::list().unwrap_or_default();
+    let Some(msg) = format_weekly_ship_with_goals(&receipts, &outcomes, now) else {
         return Ok(false);
     };
     send_fn(&msg)?;
@@ -427,8 +458,31 @@ mod tests {
             hash: "h".into(),
             signature: "s".into(),
         };
-        let msg = format_weekly_ship(&[r], 2000).unwrap();
+        let msg = format_weekly_ship(std::slice::from_ref(&r), 2000).unwrap();
         assert!(msg.contains("1 PR(s) merged"));
         assert!(msg.contains("konethegreat/agentos-studio: 1"));
+        let done = crate::goal_outcome::GoalOutcome {
+            goal: "G-001".into(),
+            outcome: "Ship".into(),
+            status: "done".into(),
+            at: 1900,
+            rounds: 1,
+            missions: 1,
+            merges: 1,
+            rejections: 0,
+            salvaged: 0,
+            spend_usd: 0.0,
+            duration_secs: 60,
+            agents: vec!["claude-code".into()],
+        };
+        let paused = crate::goal_outcome::GoalOutcome {
+            status: "paused".into(),
+            at: 1950,
+            ..done.clone()
+        };
+        let with_goals = format_weekly_ship_with_goals(&[r], &[done, paused], 2000).unwrap();
+        assert!(with_goals.contains("1 PR(s) merged"));
+        assert!(with_goals.contains("Goals: 1 done, 1 paused, 0 failed."));
+        assert!(format_weekly_ship_with_goals(&[], &[], 2000).is_none());
     }
 }

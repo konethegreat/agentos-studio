@@ -2355,6 +2355,11 @@ pub async fn program_set_status(
     blocking(move || {
         let p = crate::programs::set_status(&id, &status)?;
         let _ = crate::programs::write_note(&v, &id);
+        if status == "paused" {
+            if let Some(gid) = p.goal_id.as_deref() {
+                let _ = crate::goal_outcome::record(&v, gid);
+            }
+        }
         Ok(p)
     })
     .await

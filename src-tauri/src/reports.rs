@@ -11,7 +11,7 @@ use serde::Serialize;
 use crate::store;
 
 /// Every kind a row may carry.
-pub const KINDS: [&str; 16] = [
+pub const KINDS: [&str; 17] = [
     "mission.started",
     "mission.routed",
     "mission.reviewed",
@@ -28,6 +28,7 @@ pub const KINDS: [&str; 16] = [
     "recovery.outage",
     "recovery.replayed",
     "program.thread_result",
+    "goal.outcome",
 ];
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

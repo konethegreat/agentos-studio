@@ -902,6 +902,9 @@ fn stop_mission(id: &str, why: &str) -> Result<()> {
 fn pause_goal(v: &Vault, goal_id: &str, why: &str) -> Result<()> {
     if goals::set_status(goal_id, &["running", "verifying"], "paused", why).is_ok() {
         let _ = goals::write_note(v, goal_id);
+        if let Err(e) = crate::goal_outcome::record(v, goal_id) {
+            eprintln!("goal_loop: outcome note of {goal_id} failed: {e:#}");
+        }
         let _ = crate::agent_log::record(&crate::agent_log::NewEvent {
             kind: "note",
             from_agent: "agentos-studio",
@@ -925,6 +928,13 @@ fn fail_goal(v: &Vault, goal_id: &str, why: &str) -> Result<()> {
         why,
     );
     let _ = goals::write_note(v, goal_id);
+    if let Some(g) = goals::get(goal_id).ok().flatten() {
+        if g.status == "failed" {
+            if let Err(e) = crate::goal_outcome::record(v, goal_id) {
+                eprintln!("goal_loop: outcome note of {goal_id} failed: {e:#}");
+            }
+        }
+    }
     Ok(())
 }
 

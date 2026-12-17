@@ -923,6 +923,7 @@ export interface AgentCard {
     score: number;
     strong_roles: string[];
     salvaged: number;
+    goals_done: number;
   };
   hub_identity: boolean;
   disabled: string | null;

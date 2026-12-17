@@ -60,6 +60,8 @@ pub struct Measured {
     /// Times a worker exited while its task was still open, so Studio had to salvage or close it
     /// instead of the agent calling `complete_task`.
     pub salvaged: usize,
+    /// Finished goals (the goal outcome ledger) that had at least one mission by this agent.
+    pub goals_done: usize,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -359,6 +361,7 @@ pub fn measure(all: &[crate::missions::Mission]) -> BTreeMap<String, Measured> {
                     score: crate::router::score(approvals, attempts, 0.0),
                     strong_roles,
                     salvaged: 0,
+                    goals_done: 0,
                 },
             )
         })
@@ -471,6 +474,9 @@ fn has_identity(agent: &str) -> bool {
 pub fn cards(refresh: bool) -> Vec<AgentCard> {
     let measured = measure(&crate::missions::list(1000).unwrap_or_default());
     let salvaged = crate::agent_log::counts_by_agent("incomplete_exit").unwrap_or_default();
+    let goals_done = crate::goal_outcome::finished_goals_by_agent(
+        &crate::goal_outcome::list().unwrap_or_default(),
+    );
     let hp = hermes_provider();
     AGENTS
         .iter()
@@ -511,6 +517,7 @@ pub fn cards(refresh: bool) -> Vec<AgentCard> {
             };
             let mut m = measured.get(*a).cloned().unwrap_or_default();
             m.salvaged = salvaged.get(*a).copied().unwrap_or(0);
+            m.goals_done = goals_done.get(*a).copied().unwrap_or(0);
             build(
                 a,
                 &Inputs {

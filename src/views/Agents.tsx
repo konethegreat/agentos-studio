@@ -195,6 +195,7 @@ export function Agents() {
                   Missions: {c.measured.approvals} approved of {c.measured.attempts} decided
                   {c.measured.attempts > 0 && <> (score {c.measured.score.toFixed(0)})</>}
                   {c.measured.salvaged > 0 && <> ({c.measured.salvaged} exited without completing)</>}
+                  {c.measured.goals_done > 0 && <> ({c.measured.goals_done} finished goal{c.measured.goals_done === 1 ? "" : "s"})</>}
                 </span>
                 <span>Tools: {c.tools.join(", ")}</span>
                 <span>Hub identity: {c.hub_identity ? "yes" : "no"}</span>
