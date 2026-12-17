@@ -974,7 +974,7 @@ claude mcp add agentos-hub --scope user -- /path/to/agentos-studio --mcp-stdio -
 | `list_tasks(state?, repo?, q?, since?, limit?)` | Task history across the four states, newest first: what was delivered, what was stopped and why, and which claims went stale. `state=completed` or `state=cancelled` with `repo` narrows to one project |
 | `write_shared_memory(topic, content, category, type?)` | Create or append a note in `03_Memory/`. Only `type=decision` (the default) reaches `DECISION_LOG.md` |
 | `search_shared_memory(query)` | Simple keyword search across `01_Projects/` and `03_Memory/` |
-| `recall(query, repo?, k=8, max_tokens=1500)` | Ranked recall from the FTS5 index: bm25 plus recency and wikilink in-degree, superseded notes last, chunks with path and line |
+| `recall(query, repo?, k=8, max_tokens=1500)` | Ranked recall from the FTS5 index: bm25 plus recency and wikilink in-degree, superseded notes last, chunks with path and line. Query terms are marked `**like this**` in the snippet and listed in `matched`; duplicate paragraphs across notes collapse to the best-ranked note; `aliases` front matter expands the query and surfaces the aliased note |
 | `memory_stats()` | Vault memory health: note counts by kind, status and category, superseded notes, connected near-duplicate groups, stale references and the last recorded quality run |
 | `remember(type, topic, content, supersedes?)` | Typed write: decision, fact, convention, episode or gotcha, with optional supersede |
 | `project_brief(repo)` | One page: purpose, stack, commands, open tasks, last five decisions, gotchas |

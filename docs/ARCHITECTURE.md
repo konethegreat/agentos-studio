@@ -377,6 +377,18 @@ Notes written before types existed have no `type` and read as `fact` at read tim
 rewritten. Superseding is the one deliberate write to an older note: it flips that note to
 `status: superseded` and records `superseded_by`.
 
+## Recall
+
+`memory_index.rs` indexes `01_Projects`, `03_Memory` and `02_Agent_Bus/Completed` into a disposable
+FTS5 database per vault (`memory-<hash>.db`), chunked on blank lines with starting line numbers.
+`recall` ranks `bm25` plus recency, wikilink in-degree and an optional repository tilt, then sinks
+`status: superseded` notes to the end. Matched terms are wrapped in `**` in each snippet and listed
+in `matched`; identical paragraphs across notes collapse to the best-ranked copy; and `aliases`
+(or `alias`) front matter on a note expands the query and guarantees the aliased note's chunks are
+candidates, so a note can be found by another name. The alias table lives beside `files` and
+`chunks`, rebuilt as notes change. No embedding model is used: a local runtime would exceed the
+laptop's RAM budget.
+
 ## Brain view
 
 The Brain view shows the two memory stores side by side when there is room, and switches to Vault

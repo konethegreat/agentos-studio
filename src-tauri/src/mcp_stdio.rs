@@ -877,7 +877,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "recall",
-            "description": "Ranked recall across the vault: bm25 plus recency and wikilink in-degree, superseded notes last. Call this at the start of a task instead of reading every note. Returns chunks with path and line so you can open the exact source.",
+            "description": "Ranked recall across the vault: bm25 plus recency and wikilink in-degree, superseded notes last. Matched terms are marked **like this** in the snippet and listed in matched; duplicate paragraphs collapse to the best note; note aliases expand the query. Call this at the start of a task instead of reading every note. Returns chunks with path and line so you can open the exact source.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
