@@ -115,10 +115,7 @@ pub fn conflict(facts: &Facts) -> Option<String> {
 /// The verdict for one set of facts. Pure.
 pub fn decide(facts: &Facts, now: i64) -> Verdict {
     let (decision, reason) = if facts.checks_pass {
-        (
-            Decision::Done,
-            "every done check passed".to_string(),
-        )
+        (Decision::Done, "every done check passed".to_string())
     } else if facts.budget_exhausted {
         (
             Decision::Pause,
@@ -542,7 +539,10 @@ mod tests {
             1,
         );
         assert_eq!(empty.decision, Decision::Pause);
-        assert_eq!(empty.reason, "no open work and the done checks have not passed");
+        assert_eq!(
+            empty.reason,
+            "no open work and the done checks have not passed"
+        );
     }
 
     #[test]
@@ -554,7 +554,9 @@ mod tests {
             },
             1,
         );
-        let c = green.conflict.expect("green pr with nothing running conflicts");
+        let c = green
+            .conflict
+            .expect("green pr with nothing running conflicts");
         assert!(c.contains("1 approved pull request"));
         assert_eq!(green.decision, Decision::Pause);
 
@@ -578,7 +580,10 @@ mod tests {
             },
             1,
         );
-        assert!(done.conflict.expect("done with open work").contains("still open"));
+        assert!(done
+            .conflict
+            .expect("done with open work")
+            .contains("still open"));
         assert_eq!(done.decision, Decision::Done);
     }
 
@@ -649,14 +654,20 @@ mod tests {
         assert_eq!(f.running_missions, 1);
         assert_eq!(f.settled_missions, 3);
         assert_eq!(f.failed_missions, 1);
-        assert_eq!(f.green_prs, 1, "only the unmerged approved pull request is green");
+        assert_eq!(
+            f.green_prs, 1,
+            "only the unmerged approved pull request is green"
+        );
         assert!(!f.checks_pass);
         assert!(f.checks_failed);
         assert!(f.budget_exhausted);
         assert!(f.round_cap_reached);
 
         let no_budget = facts_of(&g, &ms, 2.0, 0, 1, 0, merged);
-        assert!(!no_budget.budget_exhausted, "spending exactly the budget is not over it");
+        assert!(
+            !no_budget.budget_exhausted,
+            "spending exactly the budget is not over it"
+        );
         assert!(!no_budget.round_cap_reached);
     }
 
@@ -767,7 +778,9 @@ mod tests {
         let _g = crate::store::test_env_lock();
         let (_d, _v, g) = setup();
         let conflicting = Verdict {
-            conflict: Some("1 approved pull request(s) are green but no mission is running or queued".into()),
+            conflict: Some(
+                "1 approved pull request(s) are green but no mission is running or queued".into(),
+            ),
             ..decide(
                 &Facts {
                     green_prs: 1,
@@ -786,12 +799,18 @@ mod tests {
         };
         write_kv(&advisory_key(&g.id), &serde_json::to_string(&adv).unwrap()).unwrap();
         let with = show(&g.id).unwrap();
-        assert_eq!(with.advisory.as_ref().unwrap().answer, "pause: nothing is moving");
+        assert_eq!(
+            with.advisory.as_ref().unwrap().answer,
+            "pause: nothing is moving"
+        );
         assert_eq!(with.advisory.as_ref().unwrap().by, "claude-code");
 
         let clean = decide(&facts(), 30);
         record(&g.id, &clean).unwrap();
-        assert!(show(&g.id).unwrap().advisory.is_none(), "no conflict, no advisory shown");
+        assert!(
+            show(&g.id).unwrap().advisory.is_none(),
+            "no conflict, no advisory shown"
+        );
         crate::store::set_test_db(None);
     }
 }
