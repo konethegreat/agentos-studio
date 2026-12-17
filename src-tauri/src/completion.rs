@@ -71,7 +71,9 @@ pub fn paused_reason_in(c: &Connection, goal_id: &str) -> Option<(i64, String)> 
 }
 
 fn paused_reason(goal_id: &str) -> Option<(i64, String)> {
-    store::open().ok().and_then(|c| paused_reason_in(&c, goal_id))
+    store::open()
+        .ok()
+        .and_then(|c| paused_reason_in(&c, goal_id))
 }
 
 fn clear_reason(goal_id: &str) {
@@ -163,10 +165,16 @@ fn pause_stranded(v: &Vault, g: &Goal, blockers: &[Mission], out: &mut Outcome) 
         match serde_json::to_string(&reason) {
             Ok(json) => {
                 if let Err(e) = store::kv_set(&c, &reason_key(&g.id), &json) {
-                    eprintln!("completion: recording the pause reason of {} failed: {e:#}", g.id);
+                    eprintln!(
+                        "completion: recording the pause reason of {} failed: {e:#}",
+                        g.id
+                    );
                 }
             }
-            Err(e) => eprintln!("completion: encoding the pause reason of {} failed: {e:#}", g.id),
+            Err(e) => eprintln!(
+                "completion: encoding the pause reason of {} failed: {e:#}",
+                g.id
+            ),
         }
     }
     let _ = goals::write_note(v, &g.id);
@@ -478,9 +486,9 @@ pub fn pass(v: &Vault) -> Outcome {
         if !ready_to_verify(&g, &ms, outcome) {
             // The goal waits on its own fix mission: the check may have been fixed elsewhere
             // since the mission was created, so look again before leaving it to loop.
-            if let Some(fixes) = only_fix_missions_left(&g, &ms, |m| {
-                mission_settled(m, outcome_of(m).as_deref())
-            }) {
+            if let Some(fixes) =
+                only_fix_missions_left(&g, &ms, |m| mission_settled(m, outcome_of(m).as_deref()))
+            {
                 if recheck_due(&g.id) {
                     if let Err(e) = recheck(v, &g, &ms, &fixes, &mut out) {
                         let _ = goals::set_status(
@@ -938,7 +946,10 @@ mod tests {
     fn finished_goals_name_their_unmerged_pull_requests_as_blockers() {
         let ms = vec![m("M-001", "done"), m("M-002", "done")];
         let merged = |_: &str| Some("merged:1".to_string());
-        assert!(unmerged_blockers(&ms, merged, |_| true).is_empty(), "all merged");
+        assert!(
+            unmerged_blockers(&ms, merged, |_| true).is_empty(),
+            "all merged"
+        );
         let only_first = |id: &str| (id == "M-001").then(|| "merged:1".to_string());
         let blockers = unmerged_blockers(&ms, only_first, |_| true);
         assert_eq!(blockers.len(), 1);
@@ -996,11 +1007,17 @@ mod tests {
         assert!(detail.contains("2 failed merge attempts: pull request conflicts"));
         let ms = vec![m("M-001", "done")];
         assert!(!should_resume_paused(&paused, &ms, |_| None));
-        assert!(should_resume_paused(&paused, &ms, |_| Some("merged:1".into())));
+        assert!(should_resume_paused(&paused, &ms, |_| Some(
+            "merged:1".into()
+        )));
         let mut still_running = paused.clone();
         still_running.status = "running".into();
-        assert!(!should_resume_paused(&still_running, &ms, |_| Some("merged:1".into())));
-        assert!(!should_resume_paused(&paused, &[], |_| Some("merged:1".into())));
+        assert!(!should_resume_paused(&still_running, &ms, |_| Some(
+            "merged:1".into()
+        )));
+        assert!(!should_resume_paused(&paused, &[], |_| Some(
+            "merged:1".into()
+        )));
         store::set_test_db(None);
     }
 }
