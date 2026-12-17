@@ -638,6 +638,8 @@ of work in ten minutes. [docs/GLOSSARY.md](docs/GLOSSARY.md) explains the words,
 [docs/CONNECTIONS.md](docs/CONNECTIONS.md) explains how Studio keeps your subscriptions working, and
 [docs/PROMPTS.md](docs/PROMPTS.md) how to hand work to another agent or app with a saved prompt.
 [docs/AUTONOMOUS-REPOS.md](docs/AUTONOMOUS-REPOS.md) explains how opted-in repositories keep themselves busy.
+[docs/OVERHAUL-2026-12.md](docs/OVERHAUL-2026-12.md) is the current autonomy and memory overhaul plan,
+with the research compared against what the code already does.
 
 ## Build from source
 
