@@ -141,3 +141,4 @@ changing their state here from planned to shipped with the PR number.
 | 4.1 Notion mirror additions | shipped (#316) |
 | 4.2 DESIGN.md contract check | shipped (#317) |
 | 4.3 Screenshot QA step | shipped (#318) |
+| 4.4 Backlog interop | shipped (pending PR) |
