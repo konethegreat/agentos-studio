@@ -310,6 +310,7 @@ pub fn handoff(v: &Vault, from: &str, req: &Request) -> Result<Value> {
         .unwrap_or_else(|| crate::worktree::branch_for(&m));
     let body = render(&packet, &dir, wt.as_deref(), &branch, &m.model);
     let task = v.delegate_task(DelegateArgs {
+        depends_on: Vec::new(),
         title: format!(
             "Handoff from {from}: {}",
             m.goal.chars().take(70).collect::<String>()
@@ -507,6 +508,7 @@ mod tests {
         let m = missions::create("r", "g", "a", "implementer", "claude-code", "", "", 0.0).unwrap();
         let t = v
             .delegate_task(DelegateArgs {
+                depends_on: Vec::new(),
                 title: "t".into(),
                 assigned_to: "claude-code".into(),
                 creator: "agentos-studio".into(),

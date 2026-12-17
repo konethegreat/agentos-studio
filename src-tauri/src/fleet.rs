@@ -782,6 +782,7 @@ pub fn create_project(
     let note = write_project_note(vault, &info)?;
     steps.push(format!("vault note {}", note.display()));
     let task = vault.delegate_task(DelegateArgs {
+        depends_on: Vec::new(),
         title: format!("Sync new project {clean} to Notion"),
         assigned_to: "hermes".into(),
         creator: "agentos-studio".into(),

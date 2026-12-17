@@ -3,6 +3,7 @@
 //! File layout and formats are compatible with the AgentOS Python server, so both can
 //! operate on the same vault concurrently.
 
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
@@ -321,8 +322,16 @@ pub struct Task {
     pub cancelled_by: Option<String>,
     pub cancelled_at: Option<String>,
     pub context_files: Vec<String>,
+    pub depends_on: Vec<String>,
     pub path: String,
     pub body: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BlockedTask {
+    #[serde(flatten)]
+    pub task: Task,
+    pub blocked_by: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -363,6 +372,8 @@ pub struct DelegateArgs {
     pub instructions: String,
     #[serde(default = "default_priority")]
     pub priority: String,
+    #[serde(default)]
+    pub depends_on: Vec<String>,
 }
 
 fn default_priority() -> String {
@@ -376,6 +387,56 @@ fn prio_rank(p: &str) -> u8 {
         "medium" => 2,
         "low" => 3,
         _ => 9,
+    }
+}
+
+fn unresolved_deps(task: &Task, states: &HashMap<String, State>) -> Vec<String> {
+    task.depends_on
+        .iter()
+        .filter(|d| {
+            !matches!(
+                states.get(d.as_str()),
+                Some(State::Completed) | Some(State::Cancelled)
+            )
+        })
+        .cloned()
+        .collect()
+}
+
+fn dependency_cycle(start: &str, edges: &HashMap<String, Vec<String>>) -> bool {
+    fn walk(
+        node: &str,
+        edges: &HashMap<String, Vec<String>>,
+        path: &mut Vec<String>,
+        done: &mut HashSet<String>,
+    ) -> bool {
+        if path.iter().any(|n| n.as_str() == node) {
+            return true;
+        }
+        if done.contains(node) {
+            return false;
+        }
+        path.push(node.to_string());
+        if let Some(next) = edges.get(node) {
+            for n in next {
+                if walk(n, edges, path, done) {
+                    return true;
+                }
+            }
+        }
+        path.pop();
+        done.insert(node.to_string());
+        false
+    }
+    walk(start, edges, &mut Vec::new(), &mut HashSet::new())
+}
+
+fn agent_filter(agent: &str) -> Result<String> {
+    let who = agent.trim().to_lowercase();
+    if who == "all" || who.is_empty() {
+        Ok("all".to_string())
+    } else {
+        norm_agent(&who)
     }
 }
 
@@ -595,6 +656,7 @@ impl Vault {
             cancelled_by: opt("cancelled_by"),
             cancelled_at: opt("cancelled_at"),
             context_files: doc.list("context_files"),
+            depends_on: doc.list("depends_on"),
             path: path.display().to_string(),
             body: doc.body.clone(),
         })
@@ -618,6 +680,16 @@ impl Vault {
                 .then(a.id.cmp(&b.id))
         });
         out
+    }
+
+    fn task_states(&self) -> HashMap<String, State> {
+        let mut map = HashMap::new();
+        for s in State::ALL {
+            for t in self.tasks_in(s) {
+                map.insert(t.id, s);
+            }
+        }
+        map
     }
 
     pub fn board(&self) -> Board {
@@ -661,6 +733,30 @@ impl Vault {
         self.ensure_dirs()?;
         let _lock = BusLock::acquire(&self.bus())?;
         let id = self.next_id();
+        let mut deps: Vec<String> = Vec::new();
+        for raw in &a.depends_on {
+            let dep = norm_task_id(raw)?;
+            if !deps.contains(&dep) {
+                deps.push(dep);
+            }
+        }
+        if !deps.is_empty() {
+            let mut edges: HashMap<String, Vec<String>> = HashMap::new();
+            for s in State::ALL {
+                for t in self.tasks_in(s) {
+                    edges.insert(t.id, t.depends_on);
+                }
+            }
+            for dep in &deps {
+                if !edges.contains_key(dep) {
+                    bail!("depends_on names unknown task {dep}");
+                }
+            }
+            edges.insert(id.clone(), deps.clone());
+            if dependency_cycle(&id, &edges) {
+                bail!("depends_on would create a dependency cycle through {id}");
+            }
+        }
         let ts = now();
         let creator = if a.creator.trim().is_empty() {
             "unknown".to_string()
@@ -682,6 +778,7 @@ impl Vault {
         doc.set_str("priority", &prio);
         doc.set_str("timestamp", &ts);
         doc.set("context_files", Fm::List(a.context_files.clone()));
+        doc.set("depends_on", Fm::List(deps.clone()));
         doc.set(
             "tags",
             Fm::List(vec!["agent-bus".into(), format!("agent/{assignee}")]),
@@ -707,29 +804,56 @@ impl Vault {
         drop(_lock);
         self.refresh_dashboard()?;
         Ok(
-            json!({"id": id, "status": "pending", "path": path.display().to_string(), "assigned_to": assignee, "priority": prio}),
+            json!({"id": id, "status": "pending", "path": path.display().to_string(), "assigned_to": assignee, "priority": prio, "depends_on": deps}),
         )
     }
 
     pub fn fetch_pending_tasks(&self, agent: &str) -> Result<Vec<Task>> {
-        let who = agent.trim().to_lowercase();
-        let who = if who == "all" || who.is_empty() {
-            "all".to_string()
-        } else {
-            norm_agent(&who)?
-        };
+        let who = agent_filter(agent)?;
         self.ensure_dirs()?;
+        let states = self.task_states();
         let mut tasks = self.tasks_in(State::Pending);
         tasks.extend(self.tasks_in(State::InProgress));
         if who != "all" {
             tasks.retain(|t| t.assigned_to == who);
         }
+        tasks.retain(|t| unresolved_deps(t, &states).is_empty());
         tasks.sort_by(|a, b| {
             prio_rank(&a.priority)
                 .cmp(&prio_rank(&b.priority))
                 .then(a.id.cmp(&b.id))
         });
         Ok(tasks)
+    }
+
+    /// Pending tasks hidden from `fetch_pending_tasks` because a dependency is still open, each
+    /// carrying the unfinished dependency ids that block it.
+    pub fn blocked_pending_tasks(&self, agent: &str) -> Result<Vec<BlockedTask>> {
+        let who = agent_filter(agent)?;
+        self.ensure_dirs()?;
+        let states = self.task_states();
+        let mut out: Vec<BlockedTask> = self
+            .tasks_in(State::Pending)
+            .into_iter()
+            .filter(|t| who == "all" || t.assigned_to == who)
+            .filter_map(|t| {
+                let blocked_by = unresolved_deps(&t, &states);
+                if blocked_by.is_empty() {
+                    None
+                } else {
+                    Some(BlockedTask {
+                        task: t,
+                        blocked_by,
+                    })
+                }
+            })
+            .collect();
+        out.sort_by(|a, b| {
+            prio_rank(&a.task.priority)
+                .cmp(&prio_rank(&b.task.priority))
+                .then(a.task.id.cmp(&b.task.id))
+        });
+        Ok(out)
     }
 
     pub fn claim_task(&self, id: &str, agent: &str) -> Result<String> {
@@ -749,6 +873,11 @@ impl Vault {
             }
         };
         let mut doc = Doc::parse(&fs::read_to_string(&src)?);
+        let task = self.task_from(&src, State::Pending)?;
+        let blocked = unresolved_deps(&task, &self.task_states());
+        if !blocked.is_empty() {
+            bail!("{tid} is blocked by {}", blocked.join(", "));
+        }
         let ts = now();
         doc.set_str("status", "in_progress");
         doc.set_str("claimed_by", &who);
@@ -803,9 +932,27 @@ impl Vault {
             .join(src.file_name().unwrap_or_default());
         atomic_write(&dst, &doc.render())?;
         fs::remove_file(&src)?;
+        let states = self.task_states();
+        let mut unblocked: Vec<String> = self
+            .tasks_in(State::Pending)
+            .into_iter()
+            .chain(self.tasks_in(State::InProgress))
+            .filter(|t| {
+                t.id != tid
+                    && t.depends_on.iter().any(|d| d == &tid)
+                    && unresolved_deps(t, &states).is_empty()
+            })
+            .map(|t| t.id)
+            .collect();
+        unblocked.sort();
         drop(_lock);
         self.refresh_dashboard()?;
-        Ok(format!("{tid} completed by {who} -> {}", dst.display()))
+        let done = format!("{tid} completed by {who} -> {}", dst.display());
+        if unblocked.is_empty() {
+            Ok(done)
+        } else {
+            Ok(format!("{done}; unblocked: {}", unblocked.join(", ")))
+        }
     }
 
     /// Close a task that its owner stopped working on. `Completed` records delivered work;
@@ -1630,6 +1777,7 @@ mod tests {
 
     fn args(title: &str, to: &str) -> DelegateArgs {
         DelegateArgs {
+            depends_on: Vec::new(),
             title: title.into(),
             assigned_to: to.into(),
             creator: "hermes".into(),
@@ -1666,6 +1814,74 @@ mod tests {
         assert_eq!(b.completed[0].completed_by.as_deref(), Some("qoder"));
         let dash = fs::read_to_string(v.dashboard()).unwrap();
         assert!(dash.contains("| 1 | 0 | 1 | 0 |"));
+    }
+
+    #[test]
+    fn dependencies_hide_tasks_until_the_blocker_completes() {
+        let (_d, v) = vault();
+        v.delegate_task(args("Blocker", "qoder")).unwrap();
+        let mut dependent = args("Dependant", "qoder");
+        dependent.depends_on = vec!["task-001".into()];
+        v.delegate_task(dependent).unwrap();
+
+        let ready = v.fetch_pending_tasks("all").unwrap();
+        assert_eq!(ready.len(), 1);
+        assert_eq!(ready[0].id, "TASK-001");
+
+        let blocked = v.blocked_pending_tasks("qoder").unwrap();
+        assert_eq!(blocked.len(), 1);
+        assert_eq!(blocked[0].task.id, "TASK-002");
+        assert_eq!(blocked[0].task.depends_on, vec!["TASK-001".to_string()]);
+        assert_eq!(blocked[0].blocked_by, vec!["TASK-001".to_string()]);
+
+        let why = v.claim_task("TASK-002", "qoder").unwrap_err().to_string();
+        assert!(why.contains("blocked by TASK-001"), "{why}");
+
+        v.claim_task("TASK-001", "qoder").unwrap();
+        let done = v.complete_task("TASK-001", "qoder", "done").unwrap();
+        assert!(done.contains("unblocked: TASK-002"), "{done}");
+
+        assert!(v.blocked_pending_tasks("qoder").unwrap().is_empty());
+        let ready = v.fetch_pending_tasks("qoder").unwrap();
+        assert_eq!(ready.len(), 1);
+        assert_eq!(ready[0].id, "TASK-002");
+        v.claim_task("TASK-002", "qoder").unwrap();
+        let last = v.complete_task("TASK-002", "qoder", "done").unwrap();
+        assert!(!last.contains("unblocked:"), "{last}");
+    }
+
+    #[test]
+    fn dependency_references_must_exist_and_stay_acyclic() {
+        let (_d, v) = vault();
+        let mut unknown = args("Uses missing work", "qoder");
+        unknown.depends_on = vec!["TASK-404".into()];
+        let err = v.delegate_task(unknown).unwrap_err().to_string();
+        assert!(err.contains("unknown task TASK-404"), "{err}");
+
+        let mut doc = Doc::default();
+        doc.set_str("id", "TASK-001");
+        doc.set_str("title", "Forward ref");
+        doc.set_str("status", "pending");
+        doc.set_str("assigned_to", "qoder");
+        doc.set_str("priority", "high");
+        doc.set("depends_on", Fm::List(vec!["TASK-002".into()]));
+        doc.body = "# TASK-001\n".into();
+        fs::write(
+            v.state_dir(State::Pending).join("TASK-001_forward.md"),
+            doc.render(),
+        )
+        .unwrap();
+
+        let before = v.board().pending.len();
+        let mut cyclic = args("Closes loop", "qoder");
+        cyclic.depends_on = vec!["TASK-001".into()];
+        let err = v.delegate_task(cyclic).unwrap_err().to_string();
+        assert!(err.contains("dependency cycle"), "{err}");
+        assert_eq!(v.board().pending.len(), before);
+        assert!(v
+            .tasks_in(State::Pending)
+            .iter()
+            .all(|t| t.id != "TASK-002"));
     }
 
     #[test]

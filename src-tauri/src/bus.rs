@@ -1194,6 +1194,7 @@ pub fn quick_mission_dispatch(
         context_files.push(r.join("README.md").display().to_string());
     }
     let task = vault.delegate_task(DelegateArgs {
+        depends_on: Vec::new(),
         title,
         assigned_to: agent.clone(),
         creator: "agentos-studio".into(),
@@ -1328,6 +1329,7 @@ mod tests {
                 instructions.push_str(&format!("\n\nRepository: {}", repo.display()));
             }
             v.delegate_task(DelegateArgs {
+                depends_on: Vec::new(),
                 title: format!("{agent} {with_repo}"),
                 assigned_to: agent.into(),
                 creator: "test".into(),
@@ -1366,6 +1368,7 @@ mod tests {
         fs::create_dir_all(&wt).unwrap();
         let mk = |title: &str, extra: String| {
             v.delegate_task(DelegateArgs {
+                depends_on: Vec::new(),
                 title: title.into(),
                 assigned_to: "claude-code".into(),
                 creator: "test".into(),
@@ -1594,6 +1597,7 @@ mod tests {
         fs::create_dir_all(&wt).unwrap();
         let id = v
             .delegate_task(DelegateArgs {
+                depends_on: Vec::new(),
                 title: "no-op".into(),
                 assigned_to: "antigravity".into(),
                 creator: "test".into(),
@@ -1625,6 +1629,7 @@ mod tests {
         v.scaffold().unwrap();
         let id = v
             .delegate_task(DelegateArgs {
+                depends_on: Vec::new(),
                 title: "report".into(),
                 assigned_to: "claude-code".into(),
                 creator: "test".into(),
