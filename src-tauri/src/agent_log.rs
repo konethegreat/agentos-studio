@@ -5,6 +5,8 @@
 //! without the owner copying anything between tools. The hub process writes here too: it opens the
 //! same `studio.db` the app does.
 
+use std::collections::BTreeMap;
+
 use anyhow::Result;
 use rusqlite::{params, Connection};
 use serde::Serialize;
@@ -12,8 +14,15 @@ use serde::Serialize;
 use crate::store;
 
 /// The kinds of exchange the log records.
-pub const KINDS: [&str; 7] = [
-    "handoff", "ask", "answer", "council", "assign", "defer", "note",
+pub const KINDS: [&str; 8] = [
+    "handoff",
+    "ask",
+    "answer",
+    "council",
+    "assign",
+    "defer",
+    "note",
+    "incomplete_exit",
 ];
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -116,6 +125,25 @@ pub fn recent(limit: usize) -> Result<Vec<Event>> {
     recent_in(&store::open()?, limit)
 }
 
+/// Counts rows of one kind per agent that wrote them (`from_agent`).
+pub fn counts_by_agent_in(c: &Connection, kind: &str) -> Result<BTreeMap<String, usize>> {
+    let mut st = c.prepare(
+        "SELECT from_agent, COUNT(*) FROM agent_events WHERE kind = ?1 GROUP BY from_agent",
+    )?;
+    let rows = st.query_map(params![kind], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as usize))
+    })?;
+    let mut out = BTreeMap::new();
+    for (agent, n) in rows.flatten() {
+        out.insert(agent, n);
+    }
+    Ok(out)
+}
+
+pub fn counts_by_agent(kind: &str) -> Result<BTreeMap<String, usize>> {
+    counts_by_agent_in(&store::open()?, kind)
+}
+
 /// Remove a mission's exchanges (live tests clean up after themselves).
 pub fn delete_for_mission(mission_id: &str) -> Result<usize> {
     let c = store::open()?;
@@ -178,5 +206,38 @@ mod tests {
             recent_in(&c, 1).unwrap()[0].mission_id.as_deref(),
             Some("M-002")
         );
+    }
+
+    #[test]
+    fn incomplete_exits_are_counted_per_agent() {
+        let c = store::test_conn();
+        let base = NewEvent {
+            kind: "incomplete_exit",
+            from_agent: "antigravity",
+            summary: "worker exited without complete_task; Studio opened the pull request",
+            ..Default::default()
+        };
+        record_in(&c, &base).unwrap();
+        record_in(&c, &base).unwrap();
+        record_in(
+            &c,
+            &NewEvent {
+                from_agent: "hermes",
+                ..base.clone()
+            },
+        )
+        .unwrap();
+        record_in(
+            &c,
+            &NewEvent {
+                kind: "note",
+                ..base.clone()
+            },
+        )
+        .unwrap();
+        let counts = counts_by_agent_in(&c, "incomplete_exit").unwrap();
+        assert_eq!(counts.get("antigravity"), Some(&2));
+        assert_eq!(counts.get("hermes"), Some(&1));
+        assert_eq!(counts.len(), 2);
     }
 }

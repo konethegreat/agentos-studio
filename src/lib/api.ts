@@ -894,7 +894,13 @@ export interface AgentCard {
     summary: string;
     fetched_at: number;
   };
-  measured: { attempts: number; approvals: number; score: number; strong_roles: string[] };
+  measured: {
+    attempts: number;
+    approvals: number;
+    score: number;
+    strong_roles: string[];
+    salvaged: number;
+  };
   hub_identity: boolean;
   disabled: string | null;
   health: string;
@@ -906,7 +912,15 @@ export interface AgentEvent {
   id: number;
   at: number;
   mission_id: string | null;
-  kind: "handoff" | "ask" | "answer" | "council" | "assign" | "defer" | "note";
+  kind:
+    | "handoff"
+    | "ask"
+    | "answer"
+    | "council"
+    | "assign"
+    | "defer"
+    | "note"
+    | "incomplete_exit";
   from_agent: string;
   to_agent: string;
   summary: string;

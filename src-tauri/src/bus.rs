@@ -981,6 +981,14 @@ pub fn spawn_worker(
             .map(|(t, _)| t.state == State::InProgress)
             .unwrap_or(false);
         let tail_text = tail.lock().map(|t| t.join("\n")).unwrap_or_default();
+        let mission_id = if still_open {
+            vault
+                .get_task(&tid)
+                .ok()
+                .and_then(|(t, _)| mission_from_body(&t.body))
+        } else {
+            None
+        };
         let mission_note = if still_open {
             let (v, t, a, text) = (
                 vault.clone(),
@@ -1012,6 +1020,22 @@ pub fn spawn_worker(
                 format!("worker exited with {other:?}; task left in progress")
             }
         };
+        // The task was still in progress when the worker exited: the agent did not call
+        // complete_task. Record it so the registry can show how often an agent leaves work
+        // for Studio to salvage or close.
+        if still_open {
+            let summary: String = format!("worker exited without complete_task: {note}")
+                .chars()
+                .take(240)
+                .collect();
+            let _ = crate::agent_log::record(&crate::agent_log::NewEvent {
+                mission_id: mission_id.as_deref(),
+                kind: "incomplete_exit",
+                from_agent: &agent_s,
+                summary: &summary,
+                ..Default::default()
+            });
+        }
         let _ = app.emit(EV_WORKER, json!({"task_id": tid, "stream": "exit", "line": note, "code": code, "at": crate::vault::now()}));
     });
     Ok(info)
