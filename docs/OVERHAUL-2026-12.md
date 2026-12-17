@@ -138,3 +138,5 @@ changing their state here from planned to shipped with the PR number.
 | 3.2 Goal supervisor | shipped (#312) |
 | 3.3 Reviewer evidence | shipped (#313) |
 | 3.4 Goal outcome line | shipped (#314) |
+| 4.1 Notion mirror additions | shipped (#316) |
+| 4.2 DESIGN.md contract check | shipped (pending PR) |

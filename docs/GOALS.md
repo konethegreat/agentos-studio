@@ -70,8 +70,10 @@ all missions done -> definition-of-done checks -> report
    60,000 characters is fitted per file, code before docs, with a note listing every changed file
    and which were clipped (see [AUTOMATIONS.md](AUTOMATIONS.md), Review gate). Before the
    reviewer runs, the constitution gate judges the lines the pull request adds (dashes,
-   placeholder tags, hidden Unicode, credentials, docs changed with code under `src/`); any
-   finding sends the mission back to its implementer as a reject from `constitution-gate`.
+   placeholder tags, hidden Unicode, credentials, docs changed with code under `src/`, removed
+   tests without replacements, the added-line cap, and hard-coded hex colors when the repository
+   has a root `DESIGN.md`); any finding sends the mission back to its implementer as a reject from
+   `constitution-gate`.
    Only agents that can take work right now are candidates (`agent_limits::usable`). A reviewer
    whose provider revoked its access, or whose plan is spent, is put aside with the reason and the
    next usable agent judges the same round; those do not count as failed reviews. Two real

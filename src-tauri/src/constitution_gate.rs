@@ -32,7 +32,7 @@ const MAX_FINDINGS_IN_NOTE: usize = 40;
 pub const DEFAULT_MAX_ADDED_LINES: usize = 1500;
 pub const MAX_ADDED_LINES_KEY: &str = "gate.max_added_lines";
 /// What every worker brief says about the gate, so the first attempt can pass it.
-pub const WORKER_RULES: &str = "\n\nBefore review, AgentOS Studio's constitution gate checks the lines your pull request adds: no em or en dashes, no placeholder tags or stubbed code, no hidden Unicode, no credentials, and when code under src/ or src-tauri/src/ changes, a Markdown file (README or docs) changes in the same pull request. It also rejects a diff that removes test functions or test files without adding at least as many, and a diff that adds more than the configured line cap unless the mission is a refactor. A finding sends the work back to you.";
+pub const WORKER_RULES: &str = "\n\nBefore review, AgentOS Studio's constitution gate checks the lines your pull request adds: no em or en dashes, no placeholder tags or stubbed code, no hidden Unicode, no credentials, and when code under src/ or src-tauri/src/ changes, a Markdown file (README or docs) changes in the same pull request. It also rejects a diff that removes test functions or test files without adding at least as many, a diff that adds more than the configured line cap unless the mission is a refactor, and hard-coded hex colors outside token definitions when the repository has a DESIGN.md at its root. A finding sends the work back to you.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Finding {
@@ -288,6 +288,99 @@ fn is_code(path: &str) -> bool {
     path.starts_with("src/") || path.starts_with("src-tauri/src/")
 }
 
+fn hex_color() -> &'static Regex {
+    static C: OnceLock<Regex> = OnceLock::new();
+    C.get_or_init(|| {
+        Regex::new(r"#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b")
+            .expect("hex color pattern compiles")
+    })
+}
+
+/// Files whose added lines are judged for hard-coded colors when the repository has a DESIGN.md:
+/// stylesheets, markup and component sources. Pure.
+pub fn is_design_file(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let ext = lower.rsplit('.').next().unwrap_or("");
+    matches!(
+        ext,
+        "css"
+            | "scss"
+            | "sass"
+            | "less"
+            | "styl"
+            | "html"
+            | "tsx"
+            | "jsx"
+            | "vue"
+            | "svelte"
+            | "astro"
+            | "ts"
+            | "js"
+    )
+}
+
+/// Files that hold token definitions, so hex values there are the tokens themselves. Pure.
+pub fn is_token_file(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let name = lower.rsplit('/').next().unwrap_or(&lower);
+    name.contains("token")
+        || (name.starts_with("tailwind.config.")
+            && (name.ends_with(".js")
+                || name.ends_with(".ts")
+                || name.ends_with(".cjs")
+                || name.ends_with(".mjs")))
+}
+
+/// A line that only comments text, or defines a CSS custom property, is not a hard-coded color in
+/// the sense of the design contract. Pure.
+fn is_color_exempt(text: &str) -> bool {
+    let t = text.trim_start();
+    t.starts_with("//")
+        || t.starts_with("/*")
+        || t.starts_with('*')
+        || t.starts_with("<!--")
+        || (t.starts_with("--") && t.contains(':'))
+}
+
+/// Hard-coded hex colors in added lines of a design change, when the repository has DESIGN.md.
+/// One finding per line, at its first hex value. Pure.
+pub fn design_token_findings(files: &[ChangedFile]) -> Vec<Finding> {
+    let mut out = Vec::new();
+    for f in files
+        .iter()
+        .filter(|f| !f.binary && !f.deleted && is_design_file(&f.path) && !is_token_file(&f.path))
+    {
+        for (n, text) in &f.added {
+            if is_color_exempt(text) {
+                continue;
+            }
+            let Some(m) = hex_color().find(text) else {
+                continue;
+            };
+            let before = text[..m.start()].chars().next_back();
+            if matches!(before, Some(c) if c.is_alphanumeric() || c == '&' || c == '/' || c == '\\')
+            {
+                continue;
+            }
+            out.push(Finding {
+                rule: "design_tokens".into(),
+                path: f.path.clone(),
+                line: Some(*n),
+                detail: format!(
+                    "hard-coded color {}; use a design token from DESIGN.md or define a new token in the token file",
+                    m.as_str()
+                ),
+            });
+        }
+    }
+    out
+}
+
+/// Does a repository folder carry the DESIGN.md design contract at its root? Pure over the path.
+pub fn has_design_contract(dir: &std::path::Path) -> bool {
+    dir.join("DESIGN.md").is_file()
+}
+
 /// Does this path name a test file in any of the layouts the fleet uses? Pure.
 pub fn is_test_file(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
@@ -338,6 +431,17 @@ pub fn scan(files: &[ChangedFile]) -> Vec<Finding> {
 
 /// Every rule over a parsed diff, with the added-line cap and the refactor exemption. Pure.
 pub fn scan_with(files: &[ChangedFile], max_added_lines: usize, refactor: bool) -> Vec<Finding> {
+    scan_with_design(files, max_added_lines, refactor, false)
+}
+
+/// Every rule over a parsed diff, including the DESIGN.md token check when the repository has
+/// that contract. Pure.
+pub fn scan_with_design(
+    files: &[ChangedFile],
+    max_added_lines: usize,
+    refactor: bool,
+    has_design_md: bool,
+) -> Vec<Finding> {
     let mut out = Vec::new();
     let mut added_lines = 0usize;
     let mut removed_tests = 0u32;
@@ -345,6 +449,9 @@ pub fn scan_with(files: &[ChangedFile], max_added_lines: usize, refactor: bool) 
     let mut removed_test_path: Option<&str> = None;
     let mut deleted_test_files: Vec<&str> = Vec::new();
     let mut created_test_files: Vec<&str> = Vec::new();
+    if has_design_md {
+        out.extend(design_token_findings(files));
+    }
     for f in files.iter().filter(|f| !f.binary) {
         if !f.deleted {
             out.extend(scan_lines(
@@ -430,7 +537,18 @@ pub fn check_diff(diff: &str) -> Vec<Finding> {
 
 /// The gate over raw diff text with an explicit added-line cap and refactor exemption. Pure.
 pub fn check_diff_with(diff: &str, max_added_lines: usize, refactor: bool) -> Vec<Finding> {
-    let mut out = scan_with(&parse_diff(diff), max_added_lines, refactor);
+    check_diff_with_design(diff, max_added_lines, refactor, false)
+}
+
+/// The gate over raw diff text, with the DESIGN.md token check when the repository has that
+/// contract. Pure.
+pub fn check_diff_with_design(
+    diff: &str,
+    max_added_lines: usize,
+    refactor: bool,
+    has_design_md: bool,
+) -> Vec<Finding> {
+    let mut out = scan_with_design(&parse_diff(diff), max_added_lines, refactor, has_design_md);
     if diff.trim_end().ends_with(TRIMMED) {
         out.push(Finding {
             rule: "too_large".into(),
@@ -452,14 +570,20 @@ pub fn max_added_lines() -> usize {
         .unwrap_or(DEFAULT_MAX_ADDED_LINES)
 }
 
-/// The gate for a mission kind: the configured cap, and a mission created as a refactor is
-/// exempt from the added-line cap.
-pub fn check_diff_for(diff: &str, mission_kind: &str) -> Vec<Finding> {
-    check_diff_with(
+/// The gate for a mission kind and whether the repository has a DESIGN.md contract.
+pub fn check_diff_in(diff: &str, mission_kind: &str, has_design_md: bool) -> Vec<Finding> {
+    check_diff_with_design(
         diff,
         max_added_lines(),
         mission_kind == crate::missions::KIND_REFACTOR,
+        has_design_md,
     )
+}
+
+/// The gate for a mission kind: the configured cap, and a mission created as a refactor is
+/// exempt from the added-line cap.
+pub fn check_diff_for(diff: &str, mission_kind: &str) -> Vec<Finding> {
+    check_diff_in(diff, mission_kind, false)
 }
 
 /// The note a gate rejection carries back to the implementer. Pure.
@@ -496,8 +620,19 @@ pub fn check_pr_for(
     number: u64,
     mission_kind: &str,
 ) -> Result<Vec<Finding>> {
+    check_pr_for_design(repo_with_owner, number, mission_kind, false)
+}
+
+/// Read a pull request's diff through `gh` and judge it for a mission of this kind, applying the
+/// DESIGN.md token check when the repository carries that contract.
+pub fn check_pr_for_design(
+    repo_with_owner: &str,
+    number: u64,
+    mission_kind: &str,
+    has_design_md: bool,
+) -> Result<Vec<Finding>> {
     let diff = crate::github::pr_diff(repo_with_owner, number)?;
-    let mut out = check_diff_for(&diff, mission_kind);
+    let mut out = check_diff_in(&diff, mission_kind, has_design_md);
     // Beyond B6: on Studio itself, the paths that keep the fleet honest are fenced off.
     out.extend(crate::self_build::protected_findings(
         repo_with_owner,
@@ -806,5 +941,94 @@ mod tests {
         assert_eq!(max_added_lines(), DEFAULT_MAX_ADDED_LINES);
         drop(c);
         crate::store::set_test_db(None);
+    }
+
+    #[test]
+    fn hard_coded_colors_are_findings_only_under_a_design_contract() {
+        let d = format!(
+            "{}{}",
+            diff_of("src/App.tsx", &["const c = \"#ff0000\";"]),
+            diff_of("docs/NOTE.md", &["updated"])
+        );
+        let none = check_diff_with_design(&d, 1500, false, false);
+        assert!(
+            none.iter().all(|f| f.rule != "design_tokens"),
+            "a repository without DESIGN.md keeps no token rule: {none:?}"
+        );
+        let f: Vec<Finding> = check_diff_with_design(&d, 1500, false, true)
+            .into_iter()
+            .filter(|f| f.rule == "design_tokens")
+            .collect();
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert_eq!(f[0].rule, "design_tokens");
+        assert_eq!(f[0].path, "src/App.tsx");
+        assert_eq!(f[0].line, Some(2));
+        assert!(f[0].detail.contains("#ff0000"), "{}", f[0].detail);
+
+        let short = format!(
+            "{}{}",
+            diff_of("src/index.css", &[".x { border: 1px solid #abc; }"]),
+            diff_of("docs/NOTE.md", &["updated"])
+        );
+        let f: Vec<Finding> = check_diff_with_design(&short, 1500, false, true)
+            .into_iter()
+            .filter(|f| f.rule == "design_tokens")
+            .collect();
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(f[0].detail.contains("#abc"));
+
+        let long = format!(
+            "{}{}",
+            diff_of("src/lib/ui.ts", &["export const glow = \"#0a0b0c80\";"]),
+            diff_of("docs/NOTE.md", &["updated"])
+        );
+        let f: Vec<Finding> = check_diff_with_design(&long, 1500, false, true)
+            .into_iter()
+            .filter(|f| f.rule == "design_tokens")
+            .collect();
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(f[0].detail.contains("#0a0b0c80"));
+    }
+
+    #[test]
+    fn tokens_comments_and_non_design_files_are_exempt_from_the_color_rule() {
+        let defs = format!(
+            "{}{}",
+            diff_of(
+                "src/index.css",
+                &[
+                    ":root {",
+                    "  --color-accent: #ff6a00;",
+                    "}",
+                    "// #ff6a00 in a comment",
+                    "/* #ff6a00 in a block comment */",
+                ],
+            ),
+            diff_of("docs/NOTE.md", &["updated"])
+        );
+        assert!(design_token_findings(&parse_diff(&defs)).is_empty());
+        assert!(check_diff_with_design(&defs, 1500, false, true)
+            .iter()
+            .all(|f| f.rule != "design_tokens"));
+
+        let token_file = diff_of("src/design-tokens.css", &[".accent { color: #ff6a00; }"]);
+        assert!(design_token_findings(&parse_diff(&token_file)).is_empty());
+
+        let docs = diff_of("README.md", &["The brand color is #ff6a00."]);
+        assert!(design_token_findings(&parse_diff(&docs)).is_empty());
+
+        let fragment = diff_of(
+            "src/App.tsx",
+            &["const url = \"https://example.com/#ff6a00\";"],
+        );
+        assert!(design_token_findings(&parse_diff(&fragment)).is_empty());
+    }
+
+    #[test]
+    fn a_repository_carries_the_design_contract_when_design_md_exists_at_its_root() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!has_design_contract(dir.path()));
+        std::fs::write(dir.path().join("DESIGN.md"), "# Design\n").unwrap();
+        assert!(has_design_contract(dir.path()));
     }
 }

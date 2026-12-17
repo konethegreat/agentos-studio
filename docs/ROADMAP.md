@@ -747,7 +747,9 @@ and 2), per `03_Memory/Phase_D_H_Coordination.md`.
   no em or en dashes, no placeholder tags or stubbed macros, no hidden Unicode (tag characters,
   zero-width characters, bidirectional controls), nothing that looks like a credential (the
   finding never repeats the value), and a Markdown change whenever code under `src/` or
-  `src-tauri/src/` changed. It runs before every reviewer turn, so a pull request that breaks a law
+  `src-tauri/src/` changed. When the repository has a root `DESIGN.md`, it also rejects hard-coded
+  hex colors in stylesheets, markup and component sources outside CSS custom property definitions,
+  token files and comment-only lines. It runs before every reviewer turn, so a pull request that breaks a law
   goes back to its implementer with the findings through the normal reject path (recorded as
   reviewer `constitution-gate`, so a second reject still escalates), and again in the gatekeeper
   before any merge, on the diff as it is then. A diff too large to read in full does not pass.
