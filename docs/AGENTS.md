@@ -116,6 +116,17 @@ cannot seat Claude Code or Antigravity, and different providers are the point of
 
 Verified by `tests/live/live_council.rs` in the sandbox repository.
 
+## Screenshot QA for design missions
+
+Tick "Screenshot QA" when queueing a mission (stored as `missions.kind = design_qa`, before it
+starts; a mission is one of `work`, `decision`, `refactor` or `design_qa`). On review the mission
+runs the repository's `.agentos/qa.json` audit: the system Chrome or Edge headless visits each
+route at each viewport, measures horizontal overflow, clipped text and overlapping controls, saves
+one screenshot per route and viewport, and writes `report.md`. The reviewer prompt carries the
+bounded report under "Screenshot QA report". The findings are evidence for the reviewer, not an
+automatic reject. Without `.agentos/qa.json` the report says the audit was not configured. The
+configuration fields are in [AUTOMATIONS.md](AUTOMATIONS.md), Review gate.
+
 ## Quota-aware assignment
 
 Queue a mission for agent `auto` and the router assigns the agent when it starts (the board's

@@ -524,11 +524,14 @@ pub fn bus_instructions(
     b
 }
 
-/// A mission is ordinary work unless it is marked a design decision (a council decides it) or a
-/// refactor (which the constitution gate exempts from the added-line cap).
+/// A mission is ordinary work unless it is marked a design decision (a council decides it), a
+/// refactor (which the constitution gate exempts from the added-line cap) or design QA (the
+/// reviewer also gets a browser screenshot and layout report).
 pub const KIND_WORK: &str = "work";
 pub const KIND_DECISION: &str = "decision";
 pub const KIND_REFACTOR: &str = "refactor";
+pub const KIND_DESIGN_QA: &str = "design_qa";
+pub const KINDS: [&str; 4] = [KIND_WORK, KIND_DECISION, KIND_REFACTOR, KIND_DESIGN_QA];
 
 /// The mission's kind (`missions.kind`, schema 9). Unknown missions read as work.
 pub fn kind(id: &str) -> String {
@@ -547,10 +550,10 @@ pub fn kind(id: &str) -> String {
         .unwrap_or_else(|| KIND_WORK.into())
 }
 
-/// Mark a queued or blocked mission as work, a design decision or a refactor.
+/// Mark a queued or blocked mission as work, a design decision, a refactor or design QA.
 pub fn set_kind(id: &str, kind: &str) -> Result<()> {
-    if kind != KIND_WORK && kind != KIND_DECISION && kind != KIND_REFACTOR {
-        bail!("kind must be work, decision or refactor, got '{kind}'");
+    if !KINDS.contains(&kind) {
+        bail!("kind must be work, decision, refactor or design_qa, got '{kind}'");
     }
     let c = store::open()?;
     let n = c.execute(
@@ -1399,6 +1402,8 @@ Opened PR https://github.com/o/sandbox/pull/7 (the only PR for this branch). Not
             assert_eq!(kind(&m.id), KIND_DECISION);
             assert!(set_kind(&m.id, KIND_REFACTOR).is_ok());
             assert_eq!(kind(&m.id), KIND_REFACTOR);
+            assert!(set_kind(&m.id, KIND_DESIGN_QA).is_ok());
+            assert_eq!(kind(&m.id), KIND_DESIGN_QA);
             assert!(set_kind(&m.id, "vote").is_err());
             dispatch(&m.id, "council:M").unwrap();
             assert!(set_kind(&m.id, KIND_WORK).is_err(), "not once it runs");

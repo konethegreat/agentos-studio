@@ -78,6 +78,34 @@ sees the failure instead of only the check name. Auto-merge is allowed only when
 Any one failing means the PR waits for a human. That is the whole safety story and it is
 deliberately boring.
 
+**Screenshot QA.** A mission of kind `design_qa` (the Screenshot QA checkbox when queueing) also
+runs a browser layout audit before the reviewer turn and adds its report to the prompt. The audit
+reads `.agentos/qa.json` from the repository, starts the optional dev server command, drives the
+system Chrome or Edge headless over the Chrome DevTools Protocol (no npm dependency; Node only),
+visits every route at every viewport, measures horizontal overflow, clipped text and overlapping
+controls, saves a screenshot per route and viewport, and writes `report.md`. The findings are
+evidence for the reviewer, not an automatic reject. A repository without `.agentos/qa.json` gets a
+short report saying the audit was not configured. The audit runs with the unattended environment
+allowlist (no inherited tokens or API keys) and a 300 second limit; its script, screenshots and
+report stay under `%APPDATA%\agentos-studio\qa\<mission-id>\`.
+
+```json
+{
+  "url": "http://127.0.0.1:5173",
+  "command": "npm run dev -- --port 5173",
+  "routes": ["/", "/goals"],
+  "viewports": [
+    {"name": "desktop", "width": 1440, "height": 900},
+    {"name": "mobile", "width": 390, "height": 844}
+  ],
+  "readyTimeoutMs": 90000,
+  "settleMs": 350
+}
+```
+
+`url` is required; `command` is optional when the app is already running, and `routes` and
+`viewports` default to `/` and desktop plus mobile.
+
 ## Execution
 
 - **Scheduler:** a tick every minute reads due missions and enqueues them, respecting a global

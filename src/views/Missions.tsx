@@ -69,6 +69,7 @@ export function Missions({ repos, target = null }: { repos: string[]; target?: R
     model: "",
     budget: "0",
     decision: false,
+    designQa: false,
     urgent: false,
     pack: "",
   });
@@ -234,8 +235,9 @@ export function Missions({ repos, target = null }: { repos: string[]; target?: R
         agentPack: form.pack,
       });
       if (form.decision) await invoke<void>("set_mission_kind", { id: made.id, kind: "decision" });
+      else if (form.designQa) await invoke<void>("set_mission_kind", { id: made.id, kind: "design_qa" });
       if (form.urgent) await invoke<void>("set_mission_urgent", { id: made.id, urgent: true });
-      setForm({ ...form, goal: "", acceptance: "", decision: false, urgent: false });
+      setForm({ ...form, goal: "", acceptance: "", decision: false, designQa: false, urgent: false });
       setOpen(false);
       toast("ok", "Mission queued. Dispatch it to put it on the bus.");
       await load();
@@ -616,9 +618,17 @@ placeholder="What should the agent do? One clear outcome."
             <input
               type="checkbox"
               checked={form.decision}
-              onChange={(e) => setForm({ ...form, decision: e.target.checked })}
+              onChange={(e) => setForm({ ...form, decision: e.target.checked, ...(e.target.checked ? { designQa: false } : {}) })}
             />
             Design decision: run a council of agents and write an ADR instead of one worker
+          </label>
+          <label className="flex items-center gap-2 text-label text-slate-400 md:col-span-2" title="On review, runs the browser layout audit from .agentos/qa.json (routes at two viewports, overflow, clipped text, overlap) and gives the reviewer its report">
+            <input
+              type="checkbox"
+              checked={form.designQa}
+              onChange={(e) => setForm({ ...form, designQa: e.target.checked, ...(e.target.checked ? { decision: false } : {}) })}
+            />
+            Screenshot QA: run the browser layout audit on review (needs .agentos/qa.json)
           </label>
           {form.agent.trim() === "auto" && (
             <label className="flex items-center gap-2 text-label text-slate-400 md:col-span-2" title="Without this, an auto mission waits for a subscription window to reset instead of spending metered money">
@@ -714,6 +724,11 @@ placeholder="What should the agent do? One clear outcome."
               {kinds[m.id] === "decision" && (
                 <span className="shrink-0 rounded-full bg-indigo-500/10 px-1.5 py-0.5 text-2xs text-indigo-200 ring-1 ring-indigo-500/25" title="Decided by a council of agents">
                   council
+                </span>
+              )}
+              {kinds[m.id] === "design_qa" && (
+                <span className="shrink-0 rounded-full bg-sky-500/10 px-1.5 py-0.5 text-2xs text-sky-200 ring-1 ring-sky-500/25" title="Reviewed with the browser layout audit">
+                  design QA
                 </span>
               )}
               {pins[m.id] && (pins[m.id].source !== "inherit" || pins[m.id].reason) && (

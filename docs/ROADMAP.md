@@ -754,6 +754,11 @@ and 2), per `03_Memory/Phase_D_H_Coordination.md`.
   reviewer `constitution-gate`, so a second reject still escalates), and again in the gatekeeper
   before any merge, on the diff as it is then. A diff too large to read in full does not pass.
   The line scanner is the core of the capability quarantine below.
+- **Screenshot QA step (overhaul 4.3).** A `design_qa` mission runs `screenshot_qa.rs` with the
+  embedded `screenshot_qa.mjs` before review: the system Chrome or Edge headless over the Chrome
+  DevTools Protocol, routes at each viewport from `.agentos/qa.json`, overflow, clipped text and
+  overlap findings, screenshots and a bounded report in the reviewer prompt. Node only, no npm
+  dependency, unattended environment allowlist, 300 second limit.
 - **A global metered budget with a hard stop (G3).** `budget.rs`: one limit per day, week or month
   (kv `budget.global_usd`, `budget.period`, set in Mission Control next to the other Automations
   settings) over the metered spend Hermes records in `state.db` for every session started in the
