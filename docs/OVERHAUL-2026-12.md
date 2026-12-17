@@ -126,4 +126,4 @@ changing their state here from planned to shipped with the PR number.
 | Item | State |
 |---|---|
 | 1.1 Score a missing `complete_task` | shipped (#302) |
-| 1.2 Goal reconciliation | shipped in this branch |
+| 1.2 Goal reconciliation | shipped (#303) |
