@@ -132,3 +132,4 @@ changing their state here from planned to shipped with the PR number.
 | 2.1 Quality tool sees the whole vault | shipped (#306) |
 | 2.2 `memory_stats` hub tool | shipped (#307) |
 | 2.3 Scheduled consolidation | shipped (#308) |
+| 2.4 Task dependencies in the bus | shipped (#309) |

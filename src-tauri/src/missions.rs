@@ -412,6 +412,7 @@ pub fn start(v: &crate::vault::Vault, id: &str) -> Result<Mission> {
         instructions.push_str(&crate::programs::memory_block(pid, &m.id));
     }
     let args = crate::vault::DelegateArgs {
+        depends_on: Vec::new(),
         title: m.goal.chars().take(90).collect(),
         assigned_to: m.agent.clone(),
         creator: "agentos-studio".into(),

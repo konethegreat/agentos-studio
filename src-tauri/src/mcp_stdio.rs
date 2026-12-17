@@ -509,7 +509,22 @@ pub fn call_tool(vault: &Vault, name: &str, args: &Value) -> anyhow::Result<Valu
                 }
                 out.push(v);
             }
-            Ok(Value::Array(out))
+            let include_blocked = args
+                .get("include_blocked")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if !include_blocked {
+                return Ok(Value::Array(out));
+            }
+            let mut blocked = Vec::new();
+            for b in vault.blocked_pending_tasks(agent)? {
+                let mut v = serde_json::to_value(&b)?;
+                if let Some(o) = v.as_object_mut() {
+                    o.insert("stale".into(), json!(is_stale_claim(&b.task, now)));
+                }
+                blocked.push(v);
+            }
+            Ok(json!({"tasks": out, "blocked_by": blocked}))
         }
         "list_tasks" => list_tasks(vault, args),
         "claim_task" => Ok(json!(
@@ -774,22 +789,26 @@ pub fn tool_definitions() -> Value {
                     "project": {"type": "string", "description": "Project name (ideally matches a note in 01_Projects)."},
                     "context_files": {"type": "array", "items": {"type": "string"}, "description": "Vault-relative or absolute paths the assignee should read."},
                     "instructions": {"type": "string", "description": "Full, self-contained instructions and acceptance criteria."},
-                    "priority": {"type": "string", "enum": prios, "default": "high"}
+                    "priority": {"type": "string", "enum": prios, "default": "high"},
+                    "depends_on": {"type": "array", "items": {"type": "string"}, "description": "Task ids (e.g. TASK-001) that must be completed or cancelled before this task is fetched or can be claimed. Unknown ids and cycles are rejected."}
                 },
                 "required": ["title", "assigned_to", "creator", "project", "context_files", "instructions"]
             }
         },
         {
             "name": "fetch_pending_tasks",
-            "description": "List open tasks (Pending + In_Progress) on the Agent Bus. Call this at the start of every session with your own agent name. Tasks you will not do belong in Pending; a started task you cannot finish must be closed as cancelled with a reason, not left in progress. stale=true marks a claim that has sat in progress for over a week with no close.",
+            "description": "List open ready tasks (Pending + In_Progress whose dependencies are complete) on the Agent Bus. Call this at the start of every session with your own agent name. Tasks you will not do belong in Pending; a started task you cannot finish must be closed as cancelled with a reason, not left in progress. stale=true marks a claim that has sat in progress for over a week with no close. Pass include_blocked=true for an object {tasks, blocked_by}: blocked_by lists hidden tasks with the unfinished dependency ids that hold them. Without include_blocked the result is the plain task array.",
             "inputSchema": {
                 "type": "object",
-                "properties": {"agent_name": {"type": "string", "default": "all", "description": "hermes | claude-code | qoder | antigravity | human, or all."}}
+                "properties": {
+                    "agent_name": {"type": "string", "default": "all", "description": "hermes | claude-code | qoder | antigravity | human, or all."},
+                    "include_blocked": {"type": "boolean", "default": false, "description": "Return {tasks, blocked_by} with waiting tasks and their unfinished dependencies."}
+                }
             }
         },
         {
             "name": "claim_task",
-            "description": "Claim a pending task: move it Pending/ -> In_Progress/ and mark it in_progress.",
+            "description": "Claim a pending task: move it Pending/ -> In_Progress/ and mark it in_progress. A task with unfinished depends_on tasks is refused until they are completed or cancelled.",
             "inputSchema": {
                 "type": "object",
                 "properties": {"task_id": {"type": "string", "description": "e.g. TASK-001"}, "agent_name": {"type": "string", "enum": agents}},
@@ -798,7 +817,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "complete_task",
-            "description": "Complete a task: move it In_Progress/ -> Completed/, append the summary, refresh DASHBOARD.md.",
+            "description": "Complete a task: move it In_Progress/ -> Completed/, append the summary, refresh DASHBOARD.md, and report any waiting tasks that became ready (unblocked: ...).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1493,6 +1512,7 @@ mod tests {
 
     fn delegate(v: &Vault, title: &str, project: &str) -> String {
         v.delegate_task(DelegateArgs {
+            depends_on: Vec::new(),
             title: title.into(),
             assigned_to: "qoder".into(),
             creator: "test".into(),
@@ -1580,6 +1600,7 @@ mod tests {
     fn a_week_old_claim_is_flagged_stale_but_pending_never_is() {
         let (_d, v) = vault();
         v.delegate_task(DelegateArgs {
+            depends_on: Vec::new(),
             title: "Old claim".into(),
             assigned_to: "qoder".into(),
             creator: "test".into(),
@@ -1591,6 +1612,7 @@ mod tests {
         .unwrap();
         v.claim_task("TASK-001", "qoder").unwrap();
         v.delegate_task(DelegateArgs {
+            depends_on: Vec::new(),
             title: "Fresh lead".into(),
             assigned_to: "qoder".into(),
             creator: "test".into(),
@@ -1626,6 +1648,108 @@ mod tests {
         let fresh = rows.iter().find(|t| t["id"] == "TASK-002").unwrap();
         assert_eq!(old["stale"], true);
         assert_eq!(fresh["stale"], false);
+        set_thread_caller(None);
+    }
+
+    #[test]
+    fn task_dependencies_flow_over_jsonrpc() {
+        let (_d, v) = vault();
+        set_thread_caller(Some(crate::hub_identity::Caller::known("qoder")));
+        let r = call(
+            &v,
+            70,
+            "tools/call",
+            json!({"name": "delegate_task", "arguments": {
+                "title": "Blocker", "assigned_to": "qoder", "creator": "qoder", "project": "AgentOS",
+                "context_files": [], "instructions": "Step one.", "priority": "high"}}),
+        );
+        assert_eq!(r["result"]["isError"], false, "{r}");
+        let r = call(
+            &v,
+            71,
+            "tools/call",
+            json!({"name": "delegate_task", "arguments": {
+                "title": "Dependant", "assigned_to": "qoder", "creator": "qoder", "project": "AgentOS",
+                "context_files": [], "instructions": "Step two.", "priority": "high",
+                "depends_on": ["TASK-001"]}}),
+        );
+        assert_eq!(r["result"]["isError"], false, "{r}");
+
+        let r = call(
+            &v,
+            72,
+            "tools/call",
+            json!({"name": "fetch_pending_tasks", "arguments": {"agent_name": "qoder"}}),
+        );
+        let ready: Vec<Value> =
+            serde_json::from_str(r["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(ready.len(), 1);
+        assert_eq!(ready[0]["id"], "TASK-001");
+
+        let r = call(
+            &v,
+            73,
+            "tools/call",
+            json!({"name": "fetch_pending_tasks", "arguments": {"agent_name": "qoder", "include_blocked": true}}),
+        );
+        let page: Value =
+            serde_json::from_str(r["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(page["tasks"].as_array().unwrap().len(), 1);
+        let blocked = page["blocked_by"].as_array().unwrap();
+        assert_eq!(blocked.len(), 1);
+        assert_eq!(blocked[0]["id"], "TASK-002");
+        assert_eq!(blocked[0]["blocked_by"], json!(["TASK-001"]));
+        assert_eq!(blocked[0]["depends_on"], json!(["TASK-001"]));
+
+        let r = call(
+            &v,
+            74,
+            "tools/call",
+            json!({"name": "claim_task", "arguments": {"task_id": "TASK-002", "agent_name": "qoder"}}),
+        );
+        assert_eq!(r["result"]["isError"], true);
+        assert!(r["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("blocked by TASK-001"));
+
+        let r = call(
+            &v,
+            75,
+            "tools/call",
+            json!({"name": "claim_task", "arguments": {"task_id": "TASK-001", "agent_name": "qoder"}}),
+        );
+        assert_eq!(r["result"]["isError"], false, "{r}");
+        let r = call(
+            &v,
+            76,
+            "tools/call",
+            json!({"name": "complete_task", "arguments": {"task_id": "TASK-001", "agent_name": "qoder", "summary_of_work": "done"}}),
+        );
+        assert_eq!(r["result"]["isError"], false, "{r}");
+        assert!(r["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("unblocked: TASK-002"));
+
+        let r = call(
+            &v,
+            77,
+            "tools/call",
+            json!({"name": "fetch_pending_tasks", "arguments": {"agent_name": "qoder"}}),
+        );
+        let ready: Vec<Value> =
+            serde_json::from_str(r["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(ready.len(), 1);
+        assert_eq!(ready[0]["id"], "TASK-002");
+        assert_eq!(ready[0]["depends_on"], json!(["TASK-001"]));
+        let r = call(
+            &v,
+            78,
+            "tools/call",
+            json!({"name": "claim_task", "arguments": {"task_id": "TASK-002", "agent_name": "qoder"}}),
+        );
+        assert_eq!(r["result"]["isError"], false, "{r}");
         set_thread_caller(None);
     }
 

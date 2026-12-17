@@ -13,6 +13,17 @@ cannot see because it indexes memory and project notes, not the bus. `fetch_pend
 claim older than a week as `stale=true`: an agent closes what it abandoned with `close_task`, so a
 dead claim never reads as active work.
 
+## Task dependencies
+
+`delegate_task` accepts `depends_on`, a list of task ids that must be completed or cancelled
+before the task is available. The ids are stored in the task note front matter and must name
+existing tasks; a reference that would close a cycle is refused. `fetch_pending_tasks` hides a
+waiting task while any dependency is open, and `claim_task` refuses it with the blocking ids.
+Pass `include_blocked=true` to get `{tasks, blocked_by}` with each hidden task and the open ids
+that hold it; the plain call stays the ready-task array. `complete_task` appends
+`unblocked: TASK-...` to its result when finishing a task frees its dependants. This mirrors the
+planner's `mission.after` dependency for standalone bus tasks.
+
 ## The agent registry
 
 Fleet > Agents shows one card per agent, and the `agents` hub tool returns the same cards, so an agent

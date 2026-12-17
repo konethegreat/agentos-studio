@@ -1294,6 +1294,7 @@ mod tests {
             missions::create("repo", "goal", "acc", "implementer", "qoder", "", "", 0.0).unwrap();
         let task = v
             .delegate_task(crate::vault::DelegateArgs {
+                depends_on: Vec::new(),
                 title: "t".into(),
                 assigned_to: "qoder".into(),
                 creator: "test".into(),
@@ -1637,6 +1638,7 @@ mod tests {
 
         let new_task = |who: &str| {
             v.delegate_task(crate::vault::DelegateArgs {
+                depends_on: Vec::new(),
                 title: "t".into(),
                 assigned_to: who.into(),
                 creator: "test".into(),
@@ -1744,6 +1746,7 @@ mod tests {
         .unwrap();
         let task = v
             .delegate_task(crate::vault::DelegateArgs {
+                depends_on: Vec::new(),
                 title: "t".into(),
                 assigned_to: "hermes".into(),
                 creator: "test".into(),
@@ -1794,6 +1797,7 @@ mod tests {
         .unwrap();
         let task = v
             .delegate_task(crate::vault::DelegateArgs {
+                depends_on: Vec::new(),
                 title: "t".into(),
                 assigned_to: "hermes".into(),
                 creator: "test".into(),

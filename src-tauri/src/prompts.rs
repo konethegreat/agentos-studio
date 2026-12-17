@@ -1040,6 +1040,7 @@ pub fn put_on_bus(v: &Vault, p: &Prompt, agent: &str) -> Result<String> {
         body = format!("Repository: {}\n\n{body}", dir.display());
     }
     let r = v.delegate_task(crate::vault::DelegateArgs {
+        depends_on: Vec::new(),
         title: p.title.clone(),
         assigned_to: agent.into(),
         creator: "owner".into(),

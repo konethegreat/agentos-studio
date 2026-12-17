@@ -582,6 +582,7 @@ mod tests {
             missions::create("repo", "g", "a", "implementer", "claude-code", "", "", 0.0).unwrap();
         let t = v
             .delegate_task(crate::vault::DelegateArgs {
+                depends_on: Vec::new(),
                 title: "t".into(),
                 assigned_to: "claude-code".into(),
                 creator: "test".into(),
@@ -628,6 +629,7 @@ mod tests {
             missions::create("repo", "g", "a", "implementer", "claude-code", "", "", 0.0).unwrap();
         let t = v
             .delegate_task(crate::vault::DelegateArgs {
+                depends_on: Vec::new(),
                 title: "t".into(),
                 assigned_to: "claude-code".into(),
                 creator: "test".into(),

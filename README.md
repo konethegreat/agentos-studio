@@ -966,10 +966,10 @@ claude mcp add agentos-hub --scope user -- /path/to/agentos-studio --mcp-stdio -
 
 | Tool | Purpose |
 |---|---|
-| `delegate_task(title, assigned_to, creator, project, context_files, instructions, priority)` | Create a task in `02_Agent_Bus/Pending/` for `hermes`, `claude-code`, `qoder`, `antigravity` or `human` |
-| `fetch_pending_tasks(agent_name)` | Open tasks for one agent or `all`, sorted by priority; `stale=true` marks a claim untouched for over a week |
-| `claim_task(task_id, agent_name)` | Move a task to `In_Progress/` |
-| `complete_task(task_id, agent_name, summary_of_work)` | Move a task to `Completed/` with a completion summary |
+| `delegate_task(title, assigned_to, creator, project, context_files, instructions, priority, depends_on?)` | Create a task in `02_Agent_Bus/Pending/` for `hermes`, `claude-code`, `qoder`, `antigravity` or `human`. Optional `depends_on` task ids are stored in the note front matter; unknown ids and cycles are rejected |
+| `fetch_pending_tasks(agent_name, include_blocked?)` | Ready tasks for one agent or `all`, sorted by priority; waiting tasks stay hidden while a dependency is open, `stale=true` marks a claim untouched for over a week, and `include_blocked=true` returns `{tasks, blocked_by}` with the held tasks and their open dependency ids |
+| `claim_task(task_id, agent_name)` | Move a task to `In_Progress/`; refuses a task whose dependencies are still open |
+| `complete_task(task_id, agent_name, summary_of_work)` | Move a task to `Completed/` with a completion summary and report waiting tasks that became ready (`unblocked: ...`) |
 | `close_task(task_id, agent_name, outcome, reason)` | End a task you own: `completed` records delivered work, `cancelled` moves it to `Cancelled/` with a reason (stopped, failed or replaced attempts) |
 | `list_tasks(state?, repo?, q?, since?, limit?)` | Task history across the four states, newest first: what was delivered, what was stopped and why, and which claims went stale. `state=completed` or `state=cancelled` with `repo` narrows to one project |
 | `write_shared_memory(topic, content, category, type?)` | Create or append a note in `03_Memory/`. Only `type=decision` (the default) reaches `DECISION_LOG.md` |
