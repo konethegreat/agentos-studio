@@ -2168,6 +2168,7 @@ pub struct GoalDetail {
     pub goal: crate::goals::Goal,
     pub missions: Vec<crate::missions::Mission>,
     pub spent_usd: f64,
+    pub verdict: Option<crate::goal_supervisor::Verdict>,
 }
 
 fn goal_detail_of(id: &str) -> anyhow::Result<GoalDetail> {
@@ -2178,6 +2179,7 @@ fn goal_detail_of(id: &str) -> anyhow::Result<GoalDetail> {
         goal,
         missions,
         spent_usd,
+        verdict: crate::goal_supervisor::show(id),
     })
 }
 

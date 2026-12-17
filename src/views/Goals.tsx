@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, ChevronDown, ChevronRight, Flag, Play, Plus, RefreshCw, RotateCcw, Target, Trash2, X } from "lucide-react";
-import { api, errorText, type AutonomyLevel, type Escalation, type GoalCheck, type GoalDetail, type NewGoal, type Project } from "../lib/api";
+import { api, errorText, type AutonomyLevel, type Escalation, type GoalCheck, type GoalDetail, type GoalVerdict, type NewGoal, type Project } from "../lib/api";
 import { studio, type OrchestratorStatus } from "../lib/studio";
 import { Badge, Button, Card, Empty, inputClass } from "../components/ui";
 import { useToast } from "../components/Toasts";
@@ -14,6 +14,12 @@ const STATUS_STYLE: Record<string, string> = {
   paused: "bg-orange-500/10 text-orange-300 ring-orange-500/25",
   done: "bg-emerald-500/10 text-emerald-300 ring-emerald-500/25",
   failed: "bg-red-500/10 text-red-300 ring-red-500/25",
+};
+
+const VERDICT_STYLE: Record<string, string> = {
+  done: "bg-emerald-500/10 text-emerald-300 ring-emerald-500/25",
+  continue: "bg-sky-500/10 text-sky-300 ring-sky-500/25",
+  pause: "bg-orange-500/10 text-orange-300 ring-orange-500/25",
 };
 
 const MISSION_STYLE: Record<string, string> = {
@@ -478,6 +484,7 @@ function GoalPanel({
   onDelete: () => void;
 }) {
   const { goal, missions, spent_usd } = detail;
+  const verdict: GoalVerdict | null | undefined = detail.verdict;
   const [confirmReopen, setConfirmReopen] = useState<string | null>(null);
   const planFailed = goal.status === "planning" && goal.note.startsWith("The planner failed");
   const planning = goal.status === "planning" && !planFailed;
@@ -491,10 +498,30 @@ function GoalPanel({
         <div className="flex items-center gap-2">
           <span className="font-mono text-label text-slate-500">{goal.id}</span>
           <Badge className={STATUS_STYLE[goal.status] ?? ""}>{goal.status}</Badge>
+          {verdict && (
+            <Badge className={VERDICT_STYLE[verdict.decision] ?? ""}>
+              supervisor: {verdict.decision}
+            </Badge>
+          )}
           {goal.deadline && <span className="text-label text-slate-500">due {goal.deadline}</span>}
         </div>
         <h2 className="mt-1 text-body font-semibold text-slate-100">{goal.outcome}</h2>
         {goal.note && <p className="mt-1 text-small text-slate-400">{goal.note}</p>}
+        {verdict && (
+          <div className="mt-1 space-y-1">
+            <p className="text-label text-slate-500">
+              Supervisor verdict: <span className="text-slate-300">{verdict.decision}</span> - {verdict.reason}
+            </p>
+            {verdict.conflict && (
+              <p className="text-label text-amber-300">Conflicting facts: {verdict.conflict}</p>
+            )}
+            {verdict.advisory && (
+              <p className="text-label text-slate-400">
+                Advisory from {verdict.advisory.by}: {verdict.advisory.answer}
+              </p>
+            )}
+          </div>
+        )}
         {planning && <p className="mt-1 text-label text-slate-500">Hermes splits the goal into missions; this takes about half a minute.</p>}
         {(planFailed || goal.status === "awaiting") && (
           <div className="mt-2 flex gap-2">

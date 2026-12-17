@@ -96,6 +96,15 @@ all missions done -> definition-of-done checks -> report
    naming each blocking pull request. Once those pull requests merge, the next pass returns the
    goal to `running` and runs the done checks without a click. A goal the owner resumed stays
    running with the same reason until its work changes or its checks run.
+7. **Supervisor verdict.** Every tick the supervisor records one deterministic verdict per active
+   goal in kv `goal.verdict.<id>`, shown as a badge and line on the goal in Work > Goals: `done`
+   when every done check passed, `continue` while a mission is queued, running, in review or
+   blocked, and `pause` when the metered budget is spent, the automatic reopening round is used
+   and nothing is queued, no work is open and the checks failed, or failed missions left nothing
+   open. When the facts conflict (approved green pull requests with nothing running or queued, or
+   passing checks with open missions) and `claude-code` or `antigravity` is free, one advisory
+   question is sent at most every 30 minutes; its answer sits in kv `goal.advisory.<id>` and never
+   changes the goal by itself. Hermes is never asked.
 
 ## Escalations
 
