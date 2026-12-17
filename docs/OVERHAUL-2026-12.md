@@ -136,3 +136,4 @@ changing their state here from planned to shipped with the PR number.
 | 2.5 Recall quality | shipped (#310) |
 | 3.1 Bus rules pass | shipped (#311) |
 | 3.2 Goal supervisor | shipped (#312) |
+| 3.3 Reviewer evidence | shipped (#313) |
