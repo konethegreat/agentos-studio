@@ -523,9 +523,11 @@ pub fn bus_instructions(
     b
 }
 
-/// A mission is ordinary work unless it is marked a design decision, which a council decides.
+/// A mission is ordinary work unless it is marked a design decision (a council decides it) or a
+/// refactor (which the constitution gate exempts from the added-line cap).
 pub const KIND_WORK: &str = "work";
 pub const KIND_DECISION: &str = "decision";
+pub const KIND_REFACTOR: &str = "refactor";
 
 /// The mission's kind (`missions.kind`, schema 9). Unknown missions read as work.
 pub fn kind(id: &str) -> String {
@@ -544,10 +546,10 @@ pub fn kind(id: &str) -> String {
         .unwrap_or_else(|| KIND_WORK.into())
 }
 
-/// Mark a queued or blocked mission as work or a design decision.
+/// Mark a queued or blocked mission as work, a design decision or a refactor.
 pub fn set_kind(id: &str, kind: &str) -> Result<()> {
-    if kind != KIND_WORK && kind != KIND_DECISION {
-        bail!("kind must be work or decision, got '{kind}'");
+    if kind != KIND_WORK && kind != KIND_DECISION && kind != KIND_REFACTOR {
+        bail!("kind must be work, decision or refactor, got '{kind}'");
     }
     let c = store::open()?;
     let n = c.execute(
@@ -1394,6 +1396,8 @@ Opened PR https://github.com/o/sandbox/pull/7 (the only PR for this branch). Not
             assert_eq!(kind(&m.id), KIND_WORK);
             set_kind(&m.id, KIND_DECISION).unwrap();
             assert_eq!(kind(&m.id), KIND_DECISION);
+            assert!(set_kind(&m.id, KIND_REFACTOR).is_ok());
+            assert_eq!(kind(&m.id), KIND_REFACTOR);
             assert!(set_kind(&m.id, "vote").is_err());
             dispatch(&m.id, "council:M").unwrap();
             assert!(set_kind(&m.id, KIND_WORK).is_err(), "not once it runs");
