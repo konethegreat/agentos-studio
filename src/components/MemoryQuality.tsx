@@ -44,16 +44,22 @@ function Change({ change }: { change: QualityChange }) {
 }
 
 /** Stale references and contradictory notes. A note edited in the last seven days is reported and
- *  left alone; nothing is ever deleted. The weekly job runs the same check through the exe. */
+ *  left alone; nothing is ever deleted. The weekly job runs the same check through the exe, and
+ *  the Studio schedule (memory.quality.schedule, weekly) runs it inside Studio when due. */
 export function MemoryQualityPanel({ onChanged }: { onChanged?: () => void }) {
   const toast = useToast();
   const guarded = useGuarded();
   const [report, setReport] = useState<QualityReport | null>(null);
   const [jobs, setJobs] = useState<CronJob[] | null>(null);
+  const [studioWeekly, setStudioWeekly] = useState<boolean | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = useCallback(() => {
     void api.memoryQualityLast().then(setReport).catch(() => setReport(null));
+    void api
+      .getPref("memory.quality.schedule")
+      .then((v) => setStudioWeekly(v === "weekly"))
+      .catch(() => setStudioWeekly(false));
     void studio.hermes
       .cronJobs()
       .then(setJobs)
@@ -99,6 +105,21 @@ export function MemoryQualityPanel({ onChanged }: { onChanged?: () => void }) {
       load();
     } catch (e) {
       if (!(e instanceof ApprovalDeclined)) toast("error", errorText(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function toggleStudioWeekly() {
+    if (studioWeekly === null) return;
+    setBusy("studio");
+    try {
+      const next = !studioWeekly;
+      await api.setPref("memory.quality.schedule", next ? "weekly" : "off");
+      setStudioWeekly(next);
+      toast("ok", next ? "Studio runs the quality check weekly when due" : "Studio weekly check is off");
+    } catch (e) {
+      toast("error", errorText(e));
     } finally {
       setBusy(null);
     }
@@ -156,6 +177,15 @@ export function MemoryQualityPanel({ onChanged }: { onChanged?: () => void }) {
             {superseded} superseded
           </span>
         )}
+        <button
+          onClick={() => void toggleStudioWeekly()}
+          disabled={busy !== null || studioWeekly === null}
+          title="Studio runs the quality check every week when due, without a Hermes cron job"
+          className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-xs text-slate-300 ring-1 ring-line hover:bg-white/[0.04] disabled:opacity-50"
+        >
+          <CalendarClock className="size-3.5 text-sky-300" />
+          Studio weekly: {studioWeekly ? "on" : "off"}
+        </button>
         {weekly ? (
           <span className="ml-auto inline-flex items-center gap-2 text-slate-400">
             <CalendarClock className="size-3.5 text-sky-300" />

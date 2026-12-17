@@ -96,6 +96,8 @@ pub struct Digest {
     pub late: Vec<String>,
     /// Spend against budget: the global metered budget, then each active goal with a budget.
     pub budget: Vec<String>,
+    /// The last recorded memory quality pass, one line.
+    pub memory_quality: Option<String>,
 }
 
 /// One line per budget: global first, then each goal that is still in flight. Pure.
@@ -190,6 +192,7 @@ pub fn build(title: &str, since: i64, today: &str) -> Digest {
         ));
     }
     d.budget = budget_lines(&crate::budget::status(), &goal_budgets);
+    d.memory_quality = crate::memory_quality::digest_line();
     for e in crate::agent_log::recent(500).unwrap_or_default() {
         if e.at >= since && e.summary.starts_with("flaky test:") {
             d.flaky.push(format!(
@@ -231,6 +234,9 @@ pub fn render(d: &Digest) -> String {
     }
     s.push('\n');
     section(&mut s, "Running", &d.running, "Nothing running.");
+    if let Some(line) = &d.memory_quality {
+        section(&mut s, "Memory", std::slice::from_ref(line), "");
+    }
     if !d.flaky.is_empty() {
         section(&mut s, "Flaky tests", &d.flaky, "");
     }
@@ -443,8 +449,14 @@ mod tests {
                 &crate::budget::evaluate(10.0, "month", 0, 12.5),
                 &[("G-001".into(), 1.5, 1.0)],
             ),
+            memory_quality: Some(
+                "Memory quality 2026-12-17 08:00: 5 notes scanned, 0 stale.".into(),
+            ),
         };
         let r = render(&d);
+        assert!(
+            r.contains("## Memory\n\n- Memory quality 2026-12-17 08:00: 5 notes scanned, 0 stale.")
+        );
         assert!(r.contains("- $12.50 of the $10.00 global metered budget this month: spent, metered missions are stopped"));
         assert!(r.contains("- goal G-001: $1.50 of its $1.00 budget, over"));
         assert!(budget_lines(&crate::budget::evaluate(0.0, "month", 0, 3.0), &[]).is_empty());

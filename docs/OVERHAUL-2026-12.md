@@ -131,3 +131,4 @@ changing their state here from planned to shipped with the PR number.
 | 1.4 Gate on removed lines and size | shipped (#305) |
 | 2.1 Quality tool sees the whole vault | shipped (#306) |
 | 2.2 `memory_stats` hub tool | shipped (#307) |
+| 2.3 Scheduled consolidation | shipped (#308) |

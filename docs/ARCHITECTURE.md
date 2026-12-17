@@ -114,7 +114,7 @@ the first paint is never competing with a full probe.
 | `plans.rs` | Plan mode: the `/plan` prompt scoped to the chat folder, the newest plan in `.hermes/plans`, and the run prompt after approval. |
 | `kanban.rs` | Hermes missions on Hermes' kanban board: create (model pinned at creation, implementer profile, `dir:` workspace, time cap), read runs, decide wait, review or block, collect worker session ids for spend, and run `hermes verify`. Kanban `done` is never Studio approval. |
 | `learning.rs` (new) | The learning loop: one headless Hermes turn per finished mission writes validated lessons into `03_Memory` as typed notes, and repeated review blockers become one convention note per repository. Additive and idempotent; it never runs the reviewer. |
-| `memory_quality.rs` (new) | The memory audit: finds notes whose backticked paths or functions no longer exist in the repository, asks one Hermes turn to judge pairs of active notes that share a topic and type, and marks the loser stale with `status: superseded` and `superseded_by`. Never deletes. Runs from the Brain panel, the `--memory-quality` headless flag, and the `memory_stats` hub tool (counts by kind, status and category, superseded notes, near-duplicate groups, stale references and the last run), with an optional weekly cron job. |
+| `memory_quality.rs` (new) | The memory audit: finds notes whose backticked paths or functions no longer exist in the repository, asks one Hermes turn to judge pairs of active notes that share a topic and type, and marks the loser stale with `status: superseded` and `superseded_by`. Never deletes. Runs from the Brain panel, the `--memory-quality` headless flag, and the `memory_stats` hub tool (counts by kind, status and category, superseded notes, near-duplicate groups, stale references and the last run), with an optional weekly cron job or the Studio-native weekly schedule (`memory.quality.schedule`, off by default). |
 | `skill_proposals.rs` (new) | Skills from success: approved missions grouped by role and a normalised verb plus object; three or more produce a `SKILL.md` draft with steps from the memory ledger, pitfalls and the missions as evidence. Approve creates it through one Hermes turn behind `hermes.skills.create`; Dismiss records `skills.dismissed.<hash>`. |
 | `provenance.rs` (new) | Why a line is here: commit trailers for a mission merge (`Mission`, `Agent`, `Model`, `Reviewer`, `Cost`), a `git blame` of one line, and a merged-pull-request fallback mapped to a mission by `pr_url`. Read only. |
 | `eval.rs` (new) | The evaluation harness: replays a finished mission at its pull request's base commit in a detached worktree on another agent or model, scores the repository's test command and a reviewer verdict on the replay's local diff, and writes one note to `03_Memory/evals`. Never pushes, never opens a pull request, never calls `review_agent::review`. |
@@ -440,7 +440,13 @@ The audit runs on demand from the Brain Quality panel and, loading every note in
 (`memory_index::notes_all`) rather than only the newest 500 the Memory tab shows, covers the whole
 vault headlessly:
 `agentos-studio.exe --memory-quality --vault <vault>` (add `--dry-run` to print changes without
-writing). "Schedule weekly check" writes `agentos-memory-quality.py` under the Hermes scripts
+writing). The Studio schedule is the kv setting `memory.quality.schedule` (off by default,
+`weekly` an option): the scheduler pass next to the digest checks `scheduled_tick`, and when a week
+has passed since `memory.quality.last_scheduled` it runs the same `run(v, false)` engine, marks the
+scheduled time before running so a failing pass waits for the next period, and records the report
+under `memory_quality.last_run`. The digest carries one Memory line from the last report when one
+exists. The Quality panel toggles the Studio weekly setting beside the Hermes option: "Schedule
+weekly check" writes `agentos-memory-quality.py` under the Hermes scripts
 folder and creates `0 6 * * 1 --name agentos-memory-quality --no-agent --script
 agentos-memory-quality.py` behind the `hermes.cron.change` permission; the job names the script by
 file name alone, because Hermes resolves it inside the profile's scripts folder and rejects an
