@@ -645,10 +645,33 @@ export interface Goal {
   updated_at: number;
 }
 
+export type GoalDecision = "done" | "continue" | "pause";
+
+/** A headless agent's advisory answer when a goal's facts conflict. */
+export interface GoalAdvisory {
+  at: number;
+  by: string;
+  question: string;
+  answer: string;
+}
+
+/** The supervisor's deterministic verdict for a goal, from kv goal.verdict.<id>. */
+export interface GoalVerdict {
+  decision: GoalDecision;
+  reason: string;
+  at: number;
+  open_missions: number;
+  running_missions: number;
+  green_prs: number;
+  conflict: string | null;
+  advisory?: GoalAdvisory | null;
+}
+
 export interface GoalDetail {
   goal: Goal;
   missions: Mission[];
   spent_usd: number;
+  verdict?: GoalVerdict | null;
 }
 
 /** One large job split into parallel threads that share a memory ledger. */

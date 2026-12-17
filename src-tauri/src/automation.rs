@@ -523,6 +523,10 @@ pub struct TickReport {
     pub bus_reassigned: Vec<String>,
     /// Stale pending bus tasks that stayed with an unready agent, flagged in the digest.
     pub bus_flagged: Vec<String>,
+    /// Supervisor verdicts written this pass, as `G-001: continue`.
+    pub goal_verdicts: Vec<String>,
+    /// Goals whose supervisor facts conflict and were flagged for the advisory judge.
+    pub goal_conflicts: Vec<String>,
     /// The fleet pause switch is on: nothing new starts or merges this pass.
     pub paused: bool,
     /// The network is unreachable and no local model is pinned: nothing new starts this pass, and
@@ -735,6 +739,11 @@ pub fn tick(v: &Vault) -> TickReport {
     let br = crate::bus_rules::pass(v, store::now());
     report.bus_reassigned = br.reassigned;
     report.bus_flagged = br.flagged;
+    // 1h. Goal supervisor: a deterministic verdict per active goal, recorded in kv
+    // goal.verdict.<id>; conflicting facts ask a headless judge for an advisory answer.
+    let sv = crate::goal_supervisor::pass(v, store::now());
+    report.goal_verdicts = sv.recorded;
+    report.goal_conflicts = sv.conflicts;
     let all = if report.merged.is_empty() && gp.applied.is_empty() && report.fix_missions.is_empty()
     {
         all
