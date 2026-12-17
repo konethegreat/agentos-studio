@@ -23,6 +23,7 @@ pub mod bootstrapper;
 pub mod broadcast;
 pub mod budget;
 pub mod bus;
+pub mod bus_rules;
 pub mod canary;
 pub mod catalog;
 pub mod chat_stream;

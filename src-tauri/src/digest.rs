@@ -98,6 +98,8 @@ pub struct Digest {
     pub budget: Vec<String>,
     /// The last recorded memory quality pass, one line.
     pub memory_quality: Option<String>,
+    /// Stale pending bus tasks still sitting with an agent that cannot take them.
+    pub bus: Vec<String>,
 }
 
 /// One line per budget: global first, then each goal that is still in flight. Pure.
@@ -237,6 +239,9 @@ pub fn render(d: &Digest) -> String {
     if let Some(line) = &d.memory_quality {
         section(&mut s, "Memory", std::slice::from_ref(line), "");
     }
+    if !d.bus.is_empty() {
+        section(&mut s, "Bus", &d.bus, "");
+    }
     if !d.flaky.is_empty() {
         section(&mut s, "Flaky tests", &d.flaky, "");
     }
@@ -257,6 +262,9 @@ pub fn phone_text(d: &Digest) -> String {
     );
     if let Some(b) = d.budget.first() {
         s.push_str(&format!(" Budget: {b}."));
+    }
+    if !d.bus.is_empty() {
+        s.push_str(&format!(" Bus: {} stale task(s).", d.bus.len()));
     }
     if d.waiting.is_empty() {
         s.push_str(" Nothing waits on you.");
@@ -297,7 +305,8 @@ pub fn send_now(v: &Vault) -> Result<String> {
         "evening"
     };
     let title = format!("AgentOS {part} digest, {}", now.format("%a %d %b %Y %H:%M"));
-    let d = build(&title, since, &now.format("%Y-%m-%d").to_string());
+    let mut d = build(&title, since, &now.format("%Y-%m-%d").to_string());
+    d.bus = crate::bus_rules::digest_lines(v, store::now());
     let text = render(&d);
     let rel = format!(
         "04_Agent_Engine/digests/{}-{:02}{:02}-{}.md",
@@ -452,6 +461,7 @@ mod tests {
             memory_quality: Some(
                 "Memory quality 2026-12-17 08:00: 5 notes scanned, 0 stale.".into(),
             ),
+            bus: vec![],
         };
         let r = render(&d);
         assert!(

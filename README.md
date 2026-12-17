@@ -611,7 +611,7 @@ flowchart LR
     Hermes -- "Notion MCP" --> Notion[("Notion")]
 ```
 
-The vault is the single source of truth for work: every task is a Markdown file with YAML frontmatter that moves `Pending/ -> In_Progress/ -> Completed/`, or to `Cancelled/` when an attempt is stopped, failed or replaced. A mission that ends always closes its bus task, and the scheduler reconciles at start-up, so an agent never claims work that is already over. Hermes stays the source of truth for conversations and settings: Studio reads its files directly and changes them through the `hermes` CLI, so Hermes's own validation always runs.
+The vault is the single source of truth for work: every task is a Markdown file with YAML frontmatter that moves `Pending/ -> In_Progress/ -> Completed/`, or to `Cancelled/` when an attempt is stopped, failed or replaced. A mission that ends always closes its bus task, and the scheduler reconciles at start-up, so an agent never claims work that is already over. Every tick (and the minute scheduler when Automations are off) runs the bus rules pass: a pending task older than `bus.stale_hours` (kv, default 24 hours) assigned to a headless agent that is not ready (not installed, out of quota or disabled) moves to a ready headless agent through `reassign_pending`, which records `reassigned_from` and logs the reason; when no ready headless agent is free the task stays with its assignee and the digest lists it under **Bus**. Tasks assigned to Qoder in its IDE or to a human are never moved. Hermes stays the source of truth for conversations and settings: Studio reads its files directly and changes them through the `hermes` CLI, so Hermes's own validation always runs.
 
 ## Download
 

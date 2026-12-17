@@ -898,6 +898,41 @@ impl Vault {
         Ok(format!("{tid} claimed by {who} -> {}", dst.display()))
     }
 
+    /// Change who a pending task is assigned to without claiming it. Records the previous assignee
+    /// in `reassigned_from`, updates the `agent/<name>` tag and appends the reason to its log.
+    pub fn reassign_pending(&self, id: &str, to: &str, reason: &str) -> Result<String> {
+        let tid = norm_task_id(id)?;
+        let who = norm_agent(to)?;
+        let _lock = BusLock::acquire(&self.bus())?;
+        let (path, _) = self
+            .find_task(&tid, &[State::Pending])
+            .ok_or_else(|| anyhow!("{tid} not found in Pending/."))?;
+        let mut doc = Doc::parse(&fs::read_to_string(&path)?);
+        let prev = doc.get("assigned_to").unwrap_or_default().to_string();
+        if prev.trim().eq_ignore_ascii_case(&who) {
+            bail!("{tid} is already assigned to {who}");
+        }
+        let ts = now();
+        doc.set_str("reassigned_from", &prev);
+        doc.set_str("assigned_to", &who);
+        let mut tags: Vec<String> = doc
+            .list("tags")
+            .into_iter()
+            .filter(|t| !t.starts_with("agent/"))
+            .collect();
+        tags.push(format!("agent/{who}"));
+        doc.set("tags", Fm::List(tags));
+        doc.body = format!(
+            "{}\n- {ts} - reassigned from {prev} to {who}: {}\n",
+            doc.body.trim_end(),
+            reason.trim()
+        );
+        atomic_write(&path, &doc.render())?;
+        drop(_lock);
+        self.refresh_dashboard()?;
+        Ok(format!("{tid} reassigned from {prev} to {who}"))
+    }
+
     pub fn complete_task(&self, id: &str, agent: &str, summary: &str) -> Result<String> {
         let tid = norm_task_id(id)?;
         let who = norm_agent(agent)?;
