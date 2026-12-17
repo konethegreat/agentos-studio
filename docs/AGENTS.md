@@ -26,6 +26,7 @@ choosing who to hand work to sees what the owner sees.
 | Cost model | Claude Code, Antigravity and Qoder are flat subscriptions. Hermes follows its active provider: a subscription is flat, `custom` or Ollama is local, anything else is metered |
 | Quota | `hermes usage --provider <p> --json`: the tightest rate-limit window decides the headroom; OpenRouter reports its credit balance. Readings are cached for five minutes; "Read quota again" refreshes |
 | Measured | Approvals out of decided missions the agent implemented, with the router's smoothed score |
+| Salvaged exits | Times a worker exited while its task was still in progress, so Studio had to push its branch and complete or reopen the task instead of the agent calling `complete_task`. Each one is an `incomplete_exit` row in the exchange log, counted per agent and shown on the card. It does not change the router score |
 | Health | `ready`, `ide only`, `low quota` (under 10 percent headroom), `read-only on the hub` (no identity token) or `not installed` |
 
 Agents that report no quota (Antigravity, Qoder) show "this agent reports no quota to Studio" and

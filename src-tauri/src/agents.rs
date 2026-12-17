@@ -57,6 +57,9 @@ pub struct Measured {
     pub score: f64,
     /// Roles with at least two decided missions and an approval rate of 60 percent or more.
     pub strong_roles: Vec<String>,
+    /// Times a worker exited while its task was still open, so Studio had to salvage or close it
+    /// instead of the agent calling `complete_task`.
+    pub salvaged: usize,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -355,6 +358,7 @@ pub fn measure(all: &[crate::missions::Mission]) -> BTreeMap<String, Measured> {
                     approvals,
                     score: crate::router::score(approvals, attempts, 0.0),
                     strong_roles,
+                    salvaged: 0,
                 },
             )
         })
@@ -466,6 +470,7 @@ fn has_identity(agent: &str) -> bool {
 /// Every agent card, read from this machine. `refresh` forces new quota readings.
 pub fn cards(refresh: bool) -> Vec<AgentCard> {
     let measured = measure(&crate::missions::list(1000).unwrap_or_default());
+    let salvaged = crate::agent_log::counts_by_agent("incomplete_exit").unwrap_or_default();
     let hp = hermes_provider();
     AGENTS
         .iter()
@@ -504,13 +509,15 @@ pub fn cards(refresh: bool) -> Vec<AgentCard> {
                 "hermes" if !hp.is_empty() => quota_for(&hp, refresh),
                 _ => none_quota("this agent reports no quota to Studio"),
             };
+            let mut m = measured.get(*a).cloned().unwrap_or_default();
+            m.salvaged = salvaged.get(*a).copied().unwrap_or(0);
             build(
                 a,
                 &Inputs {
                     installed,
                     provider,
                     quota,
-                    measured: measured.get(*a).cloned().unwrap_or_default(),
+                    measured: m,
                     strengths: configured_strengths(a),
                     hub_identity: has_identity(a),
                     disabled: crate::agent_limits::disabled_reason(a),
@@ -693,5 +700,27 @@ mod tests {
             !m.contains_key("hermes"),
             "a running mission is not evidence"
         );
+    }
+
+    #[test]
+    fn a_card_carries_the_salvaged_exit_count_apart_from_mission_scores() {
+        let card = build(
+            "antigravity",
+            &Inputs {
+                installed: true,
+                hub_identity: true,
+                measured: Measured {
+                    attempts: 4,
+                    approvals: 3,
+                    salvaged: 2,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+        assert_eq!(card.measured.salvaged, 2);
+        assert_eq!(card.measured.attempts, 4);
+        let bare = build("qoder", &Inputs::default());
+        assert_eq!(bare.measured.salvaged, 0);
     }
 }
