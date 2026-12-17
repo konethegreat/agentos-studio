@@ -779,8 +779,10 @@ Memory also audits itself. A note that names a repository and points at a backti
 function that the repository no longer has is stale; two active notes with the same topic and type
 whose content opposes are contradiction candidates, resolved by one short Hermes turn. The losing
 note is marked `superseded` with a link or a reason and is never deleted, and a note edited in the
-last seven days is reported instead of changed. The same check runs headless, which is what the
-weekly job calls:
+last seven days is reported instead of changed. The Quality panel also has a Studio weekly toggle
+(kv `memory.quality.schedule`, off by default) that runs the same check inside Studio when a week
+has passed, and the digest carries one Memory line from the last report. The same check runs
+headless, which is what the weekly job calls:
 
 ```bash
 agentos-studio --memory-quality --vault "/path/to/your/vault"

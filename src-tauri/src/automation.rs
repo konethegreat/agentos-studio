@@ -1022,6 +1022,11 @@ pub fn start_scheduler(vault_root: std::path::PathBuf) {
             // for it even with Automations off; the tick itself starts no standalone mission then.
             // The digest goes out at its times whatever else is on.
             let _ = crate::digest::tick(&Vault::new(&vault_root));
+            // The memory quality pass follows its Studio schedule next to the digest.
+            let _ = crate::memory_quality::scheduled_tick(
+                &Vault::new(&vault_root),
+                crate::store::now(),
+            );
             let _ = crate::self_build::maybe_send_weekly_ship(crate::store::now());
             let goals_active = crate::goals::any_active();
             if !enabled() && !goals_active {

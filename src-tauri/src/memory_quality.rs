@@ -26,6 +26,11 @@ use crate::vault::{now, Doc, Vault};
 pub const WEEKLY_JOB: &str = "agentos-memory-quality";
 pub const WEEKLY_SCHEDULE: &str = "0 6 * * 1";
 const LAST_RUN_KEY: &str = "memory_quality.last_run";
+/// kv `memory.quality.schedule`: "off" (default) or "weekly".
+pub const SCHEDULE_KEY: &str = "memory.quality.schedule";
+/// kv `memory.quality.last_scheduled`: epoch seconds of the last scheduled pass.
+pub const SCHEDULED_LAST_KEY: &str = "memory.quality.last_scheduled";
+pub const WEEK_SECS: i64 = 7 * 24 * 60 * 60;
 const PROTECT_SECS: u64 = 7 * 24 * 60 * 60;
 const MAX_REFS: usize = 5;
 const MAX_BODY: usize = 600;
@@ -859,6 +864,99 @@ pub fn last_report() -> Option<MemoryQualityReport> {
     serde_json::from_str(&raw).ok()
 }
 
+/// The Studio-native schedule for the quality pass. Off unless set to weekly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QualitySchedule {
+    Off,
+    Weekly,
+}
+
+/// Parse the kv value: "weekly" turns the pass on; off, empty or anything else is off. Pure.
+pub fn parse_schedule(raw: Option<&str>) -> QualitySchedule {
+    match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+        Some("weekly") => QualitySchedule::Weekly,
+        _ => QualitySchedule::Off,
+    }
+}
+
+/// kv `memory.quality.schedule`, off by default.
+pub fn schedule_mode() -> QualitySchedule {
+    let raw = store::open()
+        .ok()
+        .and_then(|c| store::kv_get(&c, SCHEDULE_KEY).ok().flatten());
+    parse_schedule(raw.as_deref())
+}
+
+/// Store the schedule. Accepts "off" or "weekly" and rejects anything else.
+pub fn set_schedule(raw: &str) -> Result<QualitySchedule> {
+    let mode = match raw.trim().to_ascii_lowercase().as_str() {
+        "off" | "" => QualitySchedule::Off,
+        "weekly" => QualitySchedule::Weekly,
+        other => bail!("the memory quality schedule must be off or weekly, not {other}"),
+    };
+    let c = store::open()?;
+    let value = match mode {
+        QualitySchedule::Off => "off",
+        QualitySchedule::Weekly => "weekly",
+    };
+    store::kv_set(&c, SCHEDULE_KEY, value)?;
+    Ok(mode)
+}
+
+fn last_scheduled() -> Option<i64> {
+    let c = store::open().ok()?;
+    store::kv_get(&c, SCHEDULED_LAST_KEY)
+        .ok()
+        .flatten()?
+        .parse()
+        .ok()
+}
+
+/// Whether a scheduled pass is due: the schedule is on and no pass ran within the last week.
+/// Pure.
+pub fn schedule_due(mode: QualitySchedule, last: Option<i64>, now_secs: i64) -> bool {
+    mode == QualitySchedule::Weekly
+        && last.map_or(true, |t| now_secs >= t.saturating_add(WEEK_SECS))
+}
+
+/// Run one quality pass when the Studio schedule is on and due, recording the scheduled time
+/// before the pass starts so a failing run waits for the next period instead of retrying every
+/// tick. Returns the report only for the pass this call ran.
+pub fn scheduled_tick(v: &Vault, now_secs: i64) -> Option<MemoryQualityReport> {
+    if !schedule_due(schedule_mode(), last_scheduled(), now_secs) {
+        return None;
+    }
+    if let Ok(c) = store::open() {
+        let _ = store::kv_set(&c, SCHEDULED_LAST_KEY, &now_secs.to_string());
+    }
+    match run(v, false) {
+        Ok(report) => Some(report),
+        Err(e) => {
+            eprintln!("memory quality schedule: {e:#}");
+            None
+        }
+    }
+}
+
+/// One digest line describing the last recorded quality pass, when there is one.
+pub fn digest_line() -> Option<String> {
+    let r = last_report()?;
+    Some(format!(
+        "Memory quality {}: {} notes scanned, {} stale, {} duplicate, {} contradictory, {} superseded{}",
+        r.ran_at,
+        r.scanned,
+        r.stale.len(),
+        r.duplicates.len(),
+        r.contradictions.len(),
+        r.superseded(),
+        if r.dropped.is_some() {
+            ", one answer dropped"
+        } else {
+            ""
+        }
+    ))
+}
+
 /// One short headless turn on the reviewer's profile when one is configured, otherwise the default
 /// profile. Quiet mode plus the default oneshot source keeps it out of the owner's chat list.
 fn run_quality_turn(dir: &Path, qpath: &Path) -> Result<String> {
@@ -1570,6 +1668,72 @@ mod tests {
         let after = stats(&v);
         assert_eq!(after.stale_references, 1);
         assert_eq!(after.last_quality.as_ref().map(|r| r.scanned), Some(5));
+        crate::memory_index::set_test_index_dir(None);
+        crate::store::set_test_db(None);
+    }
+
+    #[test]
+    fn a_due_weekly_schedule_runs_once_per_period() {
+        let d = tempfile::tempdir().unwrap();
+        let _g = crate::store::test_env_lock();
+        crate::store::set_test_db(Some(d.path().join("studio.db")));
+        crate::memory_index::set_test_index_dir(Some(d.path().join("index")));
+        let v = Vault::new(d.path().join("vault"));
+        v.scaffold().unwrap();
+        let t0 = 1_800_000_000_i64;
+
+        assert_eq!(parse_schedule(None), QualitySchedule::Off);
+        assert_eq!(parse_schedule(Some("weekly")), QualitySchedule::Weekly);
+        assert_eq!(parse_schedule(Some(" Weekly ")), QualitySchedule::Weekly);
+        assert_eq!(parse_schedule(Some("daily")), QualitySchedule::Off);
+        assert!(
+            !schedule_due(QualitySchedule::Off, None, t0),
+            "off never runs"
+        );
+        assert!(
+            schedule_due(QualitySchedule::Weekly, None, t0),
+            "the first weekly pass is due at once"
+        );
+        assert!(!schedule_due(
+            QualitySchedule::Weekly,
+            Some(t0),
+            t0 + WEEK_SECS - 1
+        ));
+        assert!(schedule_due(
+            QualitySchedule::Weekly,
+            Some(t0),
+            t0 + WEEK_SECS
+        ));
+
+        assert!(set_schedule("monthly").is_err());
+        assert!(scheduled_tick(&v, t0).is_none(), "off runs nothing");
+        assert!(last_report().is_none());
+
+        assert_eq!(set_schedule("weekly").unwrap(), QualitySchedule::Weekly);
+        let first = scheduled_tick(&v, t0).expect("the first pass is due");
+        assert_eq!(first.scanned, load_notes(&v).len());
+        assert!(last_report().is_some(), "the run is recorded");
+        let line = digest_line().expect("a recorded run has a digest line");
+        assert!(line.contains("notes scanned"), "{line}");
+        assert!(line.contains("0 stale"), "{line}");
+
+        assert!(
+            scheduled_tick(&v, t0 + 60).is_none(),
+            "a second tick in the same period does nothing"
+        );
+        assert!(scheduled_tick(&v, t0 + WEEK_SECS - 1).is_none());
+        assert!(
+            scheduled_tick(&v, t0 + WEEK_SECS).is_some(),
+            "the next period runs again"
+        );
+        assert!(scheduled_tick(&v, t0 + WEEK_SECS + 60).is_none());
+
+        assert_eq!(set_schedule("off").unwrap(), QualitySchedule::Off);
+        assert!(
+            scheduled_tick(&v, t0 + 2 * WEEK_SECS).is_none(),
+            "off stops the schedule"
+        );
+
         crate::memory_index::set_test_index_dir(None);
         crate::store::set_test_db(None);
     }
