@@ -436,7 +436,9 @@ moves. A note edited in the last seven days is reported only and never changed. 
 stored in `studio.db` under `memory_quality.last_run` on a real run, so the panel and the weekly
 job agree. The turn is injected (`run_with`), so every write path is unit tested offline.
 
-The audit runs on demand from the Brain Quality panel and headlessly:
+The audit runs on demand from the Brain Quality panel and, loading every note in the index
+(`memory_index::notes_all`) rather than only the newest 500 the Memory tab shows, covers the whole
+vault headlessly:
 `agentos-studio.exe --memory-quality --vault <vault>` (add `--dry-run` to print changes without
 writing). "Schedule weekly check" writes `agentos-memory-quality.py` under the Hermes scripts
 folder and creates `0 6 * * 1 --name agentos-memory-quality --no-agent --script

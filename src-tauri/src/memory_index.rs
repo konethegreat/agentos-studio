@@ -313,14 +313,23 @@ pub fn refresh(v: &Vault) -> Result<usize> {
 
 /// Notes in the index with their link in-degree, newest first, for the Memory tab.
 pub fn notes(v: &Vault) -> Result<Vec<NoteRow>> {
+    query_notes(v, Some(500))
+}
+
+/// Every note in the index with its link in-degree, newest first, for whole-vault quality runs.
+pub fn notes_all(v: &Vault) -> Result<Vec<NoteRow>> {
+    query_notes(v, None)
+}
+
+fn query_notes(v: &Vault, limit: Option<i64>) -> Result<Vec<NoteRow>> {
     refresh(v)?;
     let c = open(&v.root)?;
     let mut st = c.prepare(
         "SELECT path, COALESCE(title,''), COALESCE(kind,'fact'), COALESCE(status,'active'),
                 repo, COALESCE(in_degree,0), COALESCE(mtime,0)
-         FROM files ORDER BY mtime DESC LIMIT 500",
+         FROM files ORDER BY mtime DESC LIMIT ?1",
     )?;
-    let rows = st.query_map([], |r| {
+    let rows = st.query_map([limit.unwrap_or(-1)], |r| {
         Ok(NoteRow {
             path: r.get(0)?,
             title: r.get(1)?,
