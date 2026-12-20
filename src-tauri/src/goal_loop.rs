@@ -69,6 +69,75 @@ pub const CONFLICT_FIX_MAX: u32 = 2;
 /// Minimum time between two conflict fix missions for the same mission.
 pub const CONFLICT_FIX_INTERVAL_SECS: i64 = 60 * 60;
 
+/// While a failed merge waits out its backoff, check the pull request at most this often so a
+/// conflict can still be repaired and an externally merged pull request still settles.
+pub const MERGE_PROBE_SECS: i64 = 15 * 60;
+
+/// When the conflict and status probe last ran for a mission.
+pub fn merge_probe_key(id: &str) -> String {
+    format!("mission.mergeprobe.{id}")
+}
+
+/// The `<fix id>:<updated_at>` of the conflict fix mission whose merge retry already ran.
+pub fn conflict_retry_key(id: &str) -> String {
+    format!("mission.conflict.retry.{id}")
+}
+
+fn probe_due(id: &str, now: i64) -> bool {
+    kv_get(&merge_probe_key(id))
+        .and_then(|s| s.parse::<i64>().ok())
+        .map_or(true, |t| now - t >= MERGE_PROBE_SECS)
+}
+
+fn note_probe(id: &str, now: i64) {
+    kv_set(&merge_probe_key(id), &now.to_string());
+}
+
+/// What the merge loop does with an approved pull request on this pass. Pure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MergeGate {
+    /// Backoff or a conflict fix holds the work.
+    Wait,
+    /// Backoff still holds, but a throttled status and conflict check is due.
+    Probe,
+    /// Run the ordinary merge attempt.
+    Attempt,
+}
+
+/// Inputs for the merge gate. Pure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MergeSignals {
+    pub attempts: u32,
+    pub retry_due: bool,
+    pub fix_working: bool,
+    pub fix_settled_after_fail: bool,
+    pub retried_after_fix: bool,
+    pub conflict_handled_after_fail: bool,
+    pub probe_due: bool,
+}
+
+/// A long merge backoff must not stop conflict repair or settle detection: while the backoff
+/// waits, the pull request is probed on a throttle. A conflict handled after the failure replaces
+/// the old retry clock, a working fix holds the retry, and a finished fix buys one immediate retry.
+pub fn merge_gate(s: MergeSignals) -> MergeGate {
+    if s.attempts == 0 {
+        return MergeGate::Attempt;
+    }
+    if s.fix_working {
+        return MergeGate::Wait;
+    }
+    if s.retry_due && !s.conflict_handled_after_fail {
+        return MergeGate::Attempt;
+    }
+    if s.fix_settled_after_fail && !s.retried_after_fix {
+        return MergeGate::Attempt;
+    }
+    if s.probe_due {
+        return MergeGate::Probe;
+    }
+    MergeGate::Wait
+}
+
 /// kv key for failed merges of a mission: `<attempts>:<epoch of the last attempt>:<reason>`.
 /// Separate from `merge_outcome`, which only records decided outcomes (merged, skipped, closed):
 /// a failed merge leaves the work unmerged, so the mission does not count as settled.
@@ -152,6 +221,8 @@ pub fn clear_round(id: &str) {
     for key in [
         merge_key(id),
         merge_fail_key(id),
+        merge_probe_key(id),
+        conflict_retry_key(id),
         hold_key(id),
         rejects_key(id),
         heal_key(id),
@@ -391,10 +462,52 @@ fn merge_step(v: &Vault, m: &Mission, goal: Option<&Goal>, p: &mut Pass) -> Resu
         return Ok(());
     }
     // A merge that keeps failing is retried with growing gaps: a conflicting or blocked pull
-    // request must not cost a gh call and an audit row on every scheduler pass.
-    let (attempts, last, _) = merge_fail_state(&m.id);
-    if !merge_retry_due(attempts, store::now() - last.unwrap_or(0)) {
-        return Ok(());
+    // request must not cost a gh call and an audit row on every scheduler pass. While the backoff
+    // holds, a throttled probe still detects a merged pull request and starts conflict repair.
+    let now = store::now();
+    let (attempts, last_fail, _) = merge_fail_state(&m.id);
+    let fail_at = last_fail.unwrap_or(0);
+    let (count, last_fix_at, fix_id) = conflict_fix_state(&m.id);
+    let fix = fix_id
+        .as_deref()
+        .and_then(|id| missions::get(id).ok().flatten());
+    let fix_working = fix.as_ref().is_some_and(|f| {
+        matches!(
+            f.status.as_str(),
+            "queued" | "running" | "review" | "blocked"
+        )
+    });
+    let conflict_handled_after_fail = count > 0 && last_fix_at.is_some_and(|t| t > fail_at);
+    let fix_settled_after_fail = conflict_handled_after_fail
+        && fix.as_ref().is_some_and(|f| {
+            matches!(f.status.as_str(), "done" | "failed") && f.updated_at > fail_at
+        });
+    let marker = fix.as_ref().map(|f| format!("{}:{}", f.id, f.updated_at));
+    let retried_after_fix = marker
+        .as_deref()
+        .is_some_and(|mk| kv_get(&conflict_retry_key(&m.id)).as_deref() == Some(mk));
+    let gate = merge_gate(MergeSignals {
+        attempts,
+        retry_due: merge_retry_due(attempts, now - fail_at),
+        fix_working,
+        fix_settled_after_fail,
+        retried_after_fix,
+        conflict_handled_after_fail,
+        probe_due: probe_due(&m.id, now),
+    });
+    match gate {
+        MergeGate::Wait => return Ok(()),
+        MergeGate::Probe => {
+            note_probe(&m.id, now);
+            return merge_pr(v, m, p, false);
+        }
+        MergeGate::Attempt => {
+            if fix_settled_after_fail {
+                if let Some(mk) = &marker {
+                    kv_set(&conflict_retry_key(&m.id), mk);
+                }
+            }
+        }
     }
     let level = goal.map(|g| g.autonomy.as_str()).unwrap_or("ask");
     let allowlisted = crate::review_agent::project_dir(&m.repo)
@@ -403,11 +516,11 @@ fn merge_step(v: &Vault, m: &Mission, goal: Option<&Goal>, p: &mut Pass) -> Resu
     let gid = goal.map(|g| g.id.as_str());
     match goals::merge_decision(level, allowlisted) {
         goals::MergeDecision::Wait => Ok(()),
-        goals::MergeDecision::Merge => try_merge(v, m, p),
+        goals::MergeDecision::Merge => merge_pr(v, m, p, true),
         goals::MergeDecision::Ask => {
             if let Some(e) = escalation::latest_decided(gid, Some(&m.id), "merge") {
                 return match e.answer.as_deref() {
-                    Some("merge") => try_merge(v, m, p),
+                    Some("merge") => merge_pr(v, m, p, true),
                     _ => {
                         kv_set(&merge_key(&m.id), "skipped");
                         Ok(())
@@ -441,17 +554,20 @@ fn merge_step(v: &Vault, m: &Mission, goal: Option<&Goal>, p: &mut Pass) -> Resu
 }
 
 /// Merge once CI is green. Pending CI waits for a later pass; a pull request merged or closed by
-/// someone else is recorded and left alone.
-fn try_merge(v: &Vault, m: &Mission, p: &mut Pass) -> Result<()> {
+/// someone else is recorded and left alone. `allow_merge = false` only settles the status and
+/// repairs a conflict, used by the throttled probe while a failed merge backs off.
+fn merge_pr(v: &Vault, m: &Mission, p: &mut Pass, allow_merge: bool) -> Result<()> {
     let number = missions::pr_number(m).ok_or_else(|| anyhow::anyhow!("no pull request"))?;
     let repo = crate::github::name_with_owner(&m.repo)?;
     match crate::github::pr_status(&repo, number)?.as_str() {
         "MERGED" => {
+            kv_del(&merge_fail_key(&m.id));
             kv_set(&merge_key(&m.id), &format!("merged:{}", store::now()));
             let _ = crate::programs::record_thread_result(&m.id, "merged");
             return Ok(());
         }
         "CLOSED" => {
+            kv_del(&merge_fail_key(&m.id));
             kv_set(&merge_key(&m.id), "closed");
             return Ok(());
         }
@@ -468,6 +584,9 @@ fn try_merge(v: &Vault, m: &Mission, p: &mut Pass) -> Result<()> {
                 return Ok(());
             }
         }
+    }
+    if !allow_merge {
+        return Ok(());
     }
     let runs = crate::github::pr_check_runs(&repo, number)?;
     match crate::github::ci_state(&runs) {
@@ -1299,6 +1418,93 @@ mod tests {
         );
         assert_eq!(parse_merge_fail(""), (0, None, String::new()));
         assert_eq!(merge_fail_key("M-001"), "mission.mergefail.M-001");
+    }
+
+    #[test]
+    fn a_conflicting_pull_request_is_probed_and_repaired_during_a_long_backoff() {
+        let base = MergeSignals {
+            attempts: 7,
+            retry_due: false,
+            fix_working: false,
+            fix_settled_after_fail: false,
+            retried_after_fix: false,
+            conflict_handled_after_fail: false,
+            probe_due: false,
+        };
+        assert_eq!(
+            merge_gate(base),
+            MergeGate::Wait,
+            "the probe throttle holds"
+        );
+        assert_eq!(
+            merge_gate(MergeSignals {
+                probe_due: true,
+                ..base
+            }),
+            MergeGate::Probe,
+            "a long backoff still checks status and conflicts"
+        );
+        assert_eq!(
+            merge_gate(MergeSignals {
+                retry_due: true,
+                ..base
+            }),
+            MergeGate::Attempt
+        );
+        assert_eq!(
+            merge_gate(MergeSignals {
+                retry_due: true,
+                fix_working: true,
+                ..base
+            }),
+            MergeGate::Wait,
+            "a fix mission in flight holds the retry"
+        );
+        assert_eq!(
+            merge_gate(MergeSignals {
+                retry_due: true,
+                conflict_handled_after_fail: true,
+                ..base
+            }),
+            MergeGate::Wait,
+            "a conflict handled after the failure replaces the old retry clock"
+        );
+        let settled = MergeSignals {
+            conflict_handled_after_fail: true,
+            fix_settled_after_fail: true,
+            ..base
+        };
+        assert_eq!(
+            merge_gate(settled),
+            MergeGate::Attempt,
+            "a finished fix retries the merge once even inside a long backoff"
+        );
+        assert_eq!(
+            merge_gate(MergeSignals {
+                retried_after_fix: true,
+                ..settled
+            }),
+            MergeGate::Wait,
+            "the retry after a fix is not repeated on every pass"
+        );
+        assert_eq!(
+            merge_gate(MergeSignals {
+                retried_after_fix: true,
+                probe_due: true,
+                ..settled
+            }),
+            MergeGate::Probe
+        );
+        assert_eq!(
+            merge_gate(MergeSignals {
+                attempts: 0,
+                ..base
+            }),
+            MergeGate::Attempt,
+            "a first attempt is never gated"
+        );
+        assert_eq!(merge_probe_key("M-001"), "mission.mergeprobe.M-001");
+        assert_eq!(conflict_retry_key("M-001"), "mission.conflict.retry.M-001");
     }
 
     #[test]
