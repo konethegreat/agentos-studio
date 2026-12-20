@@ -1612,11 +1612,6 @@ pub async fn automation_tick(
 }
 
 #[tauri::command]
-pub async fn submit_mission(id: String, spent_usd: f64) -> CmdResult<crate::missions::Mission> {
-    blocking(move || crate::missions::submit_for_review(&id, spent_usd)).await
-}
-
-#[tauri::command]
 pub async fn review_mission(
     id: String,
     reviewer: String,
@@ -1837,11 +1832,6 @@ pub async fn notion_sync_missions(
     blocking(move || Ok(crate::notion_sync::sync(dry_run.unwrap_or(false)))).await
 }
 
-#[tauri::command]
-pub async fn notion_archive_board() -> CmdResult<()> {
-    blocking(crate::notion_sync::archive_board).await
-}
-
 /// Release a blocked mission to the queue; for a Notion proposal, optionally trust its author.
 #[tauri::command]
 pub async fn approve_mission(
@@ -1864,16 +1854,6 @@ pub async fn mission_notion_authors(
     .await
 }
 
-#[tauri::command]
-pub async fn notion_trusted_authors() -> CmdResult<Vec<String>> {
-    blocking(|| Ok(crate::notion_sync::trusted_authors())).await
-}
-
-#[tauri::command]
-pub async fn set_notion_trusted_authors(ids: Vec<String>) -> CmdResult<Vec<String>> {
-    blocking(move || crate::notion_sync::set_trusted_authors(&ids)).await
-}
-
 /// Two-way goal sync with the Notion goals board: rows out per goal, proposals and Decision
 /// answers to open escalations in.
 #[tauri::command]
@@ -1891,11 +1871,6 @@ pub async fn notion_sync_goals(
         Ok(r)
     })
     .await
-}
-
-#[tauri::command]
-pub async fn notion_archive_goals_board() -> CmdResult<()> {
-    blocking(crate::notion_goals::archive_board).await
 }
 
 // ------------------------------------------------------------------ Phase C: agents talk
