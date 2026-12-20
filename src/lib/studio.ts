@@ -137,6 +137,16 @@ export interface OrchestratorStatus {
   archive_keep_per_repo: number;
   archived_today: number;
   last_pass: OrchestratorLastPass | null;
+  last_tick: OrchestratorLastTick | null;
+}
+
+export interface OrchestratorLastTick {
+  at: number;
+  dispatched: number;
+  moved_to_review: number;
+  merged: number;
+  stuck: number;
+  error: string | null;
 }
 
 export interface OrchestratorLastPass {
