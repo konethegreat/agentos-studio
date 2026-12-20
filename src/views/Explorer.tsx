@@ -105,6 +105,7 @@ export function Explorer({
   const [diff, setDiff] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>("code");
   const [fileErr, setFileErr] = useState<string | null>(null);
+  const [diffErr, setDiffErr] = useState<string | null>(null);
   const [sel, setSel] = useState<Sel>(null);
   const [jump, setJump] = useState<{ line: number; nonce: number } | null>(null);
   const [query, setQuery] = useState("");
@@ -220,6 +221,7 @@ export function Explorer({
     setFile(null);
     setView(null);
     setDiff(null);
+    setDiffErr(null);
     setHits(null);
     setOpen(new Set());
     void loadAll();
@@ -231,13 +233,17 @@ export function Explorer({
     async (path: string) => {
       if (!root) return;
       setFileErr(null);
+      setDiffErr(null);
       const change = changeOf.get(path);
       const [v, d] = await Promise.all([
         change?.kind === "deleted" ? Promise.resolve(null) : explorer.read(root, path).catch((e) => {
           setFileErr(errorText(e));
           return null;
         }),
-        change ? explorer.diff(root, path).catch(() => null) : Promise.resolve(null),
+        change ? explorer.diff(root, path).catch((e) => {
+          setDiffErr(errorText(e));
+          return null;
+        }) : Promise.resolve(null),
       ]);
       setView(v);
       setDiff(d);
@@ -250,6 +256,7 @@ export function Explorer({
     if (!file) return;
     setView(null);
     setDiff(null);
+    setDiffErr(null);
     void loadFile(file);
     // Only a new file or checkout reloads here; live changes reload through the poll below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -517,7 +524,20 @@ export function Explorer({
               <div className="min-h-0 flex-1 overflow-auto bg-inset">
                 {fileErr && mode !== "diff" && <div className="p-4 text-xs text-danger">{fileErr}</div>}
                 {mode === "diff" && diff !== null && <DiffView text={diff} />}
-                {mode === "diff" && diff === null && <Loader2 className="mx-auto mt-10 size-5 animate-spin text-slate-500" />}
+                {mode === "diff" && diff === null && diffErr && (
+                  <div className="flex items-center gap-3 p-4">
+                    <div className="text-xs text-danger">Diff could not be loaded: {diffErr}</div>
+                    <Button size="sm" variant="ghost" onClick={() => void loadFile(file)} icon={<RefreshCw className="size-3.5" />}>
+                      Retry
+                    </Button>
+                  </div>
+                )}
+                {mode === "diff" && diff === null && !diffErr && !changeOf.get(file) && (
+                  <div className="p-4 text-xs text-slate-500">No changes for this file.</div>
+                )}
+                {mode === "diff" && diff === null && !diffErr && changeOf.get(file) && (
+                  <Loader2 className="mx-auto mt-10 size-5 animate-spin text-slate-500" />
+                )}
                 {mode === "preview" && view && <div className="prose-studio max-w-4xl p-6"><Markdown text={view.text} workingDir={root} /></div>}
                 {mode === "code" && !view && !fileErr && <Loader2 className="mx-auto mt-10 size-5 animate-spin text-slate-500" />}
                 {mode === "code" && view?.binary && <div className="p-6 text-xs text-slate-500">Binary file ({fileSize(view.size)}). Open it in VS Code or the folder to view it.</div>}
