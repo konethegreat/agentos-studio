@@ -246,12 +246,22 @@ export function Today({ target = null }: { target?: RecordTarget | null }) {
                     ? orch.enabled
                       ? orch.paused
                         ? "bg-orange-500/10 text-orange-300 ring-orange-500/25"
-                        : "bg-emerald-500/10 text-emerald-300 ring-emerald-500/25"
+                        : orch.scheduler_skip
+                          ? "bg-amber-500/10 text-amber-300 ring-amber-500/25"
+                          : "bg-emerald-500/10 text-emerald-300 ring-emerald-500/25"
                       : "bg-white/5 text-slate-400 ring-white/10"
                     : "bg-white/5 text-slate-400 ring-white/10"
                 }
               >
-                {orch ? (orch.enabled ? (orch.paused ? "Paused with the fleet" : "Running") : "Off") : "Reading"}
+                {orch
+                  ? orch.enabled
+                    ? orch.paused
+                      ? "Paused with the fleet"
+                      : orch.scheduler_skip
+                        ? "Idle: scheduler not ticking"
+                        : "Running"
+                    : "Off"
+                  : "Reading"}
               </Badge>
               <span className="text-label text-slate-500">Delegates work, unsticks stalled missions and answers routine questions without you.</span>
               {orch && (
@@ -287,7 +297,17 @@ export function Today({ target = null }: { target?: RecordTarget | null }) {
               ) : (
                 <div className="flex items-center gap-2 text-small text-emerald-300">
                   <Flag className="size-3.5" />
-                  Nothing needs you. The orchestrator is running the fleet.
+                  {orch.scheduler_skip
+                    ? "Nothing needs you. The orchestrator starts when Automations are on or a goal is active."
+                    : "Nothing needs you. The orchestrator is running the fleet."}
+                </div>
+              )}
+              {orch?.enabled && orch.scheduler_skip && (
+                <div className="flex flex-wrap items-center gap-2 text-small text-amber-300">
+                  <span className="min-w-0 flex-1">{orch.scheduler_skip}</span>
+                  <Button size="sm" variant="secondary" onClick={() => go("missions")}>
+                    Open Missions
+                  </Button>
                 </div>
               )}
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">

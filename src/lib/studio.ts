@@ -138,6 +138,7 @@ export interface OrchestratorStatus {
   archived_today: number;
   last_pass: OrchestratorLastPass | null;
   last_tick: OrchestratorLastTick | null;
+  scheduler_skip: string | null;
 }
 
 export interface OrchestratorLastTick {

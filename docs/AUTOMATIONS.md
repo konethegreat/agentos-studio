@@ -109,7 +109,10 @@ report stay under `%APPDATA%\agentos-studio\qa\<mission-id>\`.
 ## Execution
 
 - **Scheduler:** a tick every minute reads due missions and enqueues them, respecting a global
-  concurrency cap and a per-repository cap of one running mission.
+  concurrency cap and a per-repository cap of one running mission. With Automations off and no
+  goal running or verifying, the scheduler skips the tick and the orchestrator pass (the bus
+  rules still run); Today's Orchestrator card shows "Idle: scheduler not ticking" with that reason
+  instead of reporting a running fleet.
 - **Event-driven bus.** With Automations on, the vault watcher reacts to every change under
   `02_Agent_Bus/`: within a few seconds it claims and starts each Pending task assigned to an
   installed headless agent (Hermes, Claude Code, Antigravity) that names a `Worktree:` of its own

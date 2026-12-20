@@ -104,6 +104,19 @@ pub struct Status {
     pub archived_today: i64,
     pub last_pass: Option<LastPass>,
     pub last_tick: Option<crate::automation::LastTick>,
+    /// Why the scheduler is not ticking, when Automations are off and no goal is active.
+    pub scheduler_skip: Option<String>,
+}
+
+/// The scheduler loop in `automation::start_scheduler` skips the minute tick when Automations are
+/// off and no goal is running or verifying. Pure so the copy can be tested.
+pub fn scheduler_skip_reason(automations_on: bool, goals_active: bool) -> Option<String> {
+    if automations_on || goals_active {
+        return None;
+    }
+    Some(
+        "The scheduler is idle: Automations are off and no goal is active, so queued missions are not dispatched and the orchestrator pass does not run.".to_string(),
+    )
 }
 
 /// On unless the owner turned it off.
@@ -439,6 +452,10 @@ pub fn status() -> Status {
         archived_today: reports::count_kind_since("chat.archived", start).unwrap_or(0),
         last_pass: last_pass(),
         last_tick: crate::automation::last_tick(),
+        scheduler_skip: scheduler_skip_reason(
+            crate::automation::enabled(),
+            crate::goals::any_active(),
+        ),
     }
 }
 
@@ -591,6 +608,16 @@ mod tests {
         assert!(needs_owner("destructive", "Rotate the API key now?"));
         assert!(!needs_owner("destructive", "Delete the staging copy?"));
         assert!(!needs_owner("budget", "Passed budget. Keep going?"));
+    }
+
+    #[test]
+    fn scheduler_skip_reason_matches_the_scheduler_loop() {
+        assert!(scheduler_skip_reason(true, false).is_none());
+        assert!(scheduler_skip_reason(false, true).is_none());
+        assert!(scheduler_skip_reason(true, true).is_none());
+        let off = scheduler_skip_reason(false, false).expect("idle scheduler is explained");
+        assert!(off.contains("Automations are off"));
+        assert!(off.contains("no goal is active"));
     }
 
     #[test]
