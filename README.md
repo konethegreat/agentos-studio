@@ -770,6 +770,12 @@ file-level stat, the CI check list, bounded tails of failing check logs (1,500 c
 failing run, 4,000 in total) and the verify result. Approval is refused when the reviewer is the
 implementer, and the merge gate reports every reason a merge is not allowed.
 
+Antigravity workers report their token counts in the `result` event of their stream-json output.
+When such a worker exits, Studio adds that run's input, output, thinking, cache-read and total
+tokens to the mission's record (kv `mission.usage.<id>`), so retries sum with earlier runs. The
+mission row shows the total with the breakdown on hover, the run timeline header shows it beside
+metered spend, and the exported Markdown run report has a Tokens line.
+
 The design, including the cost model and the status machine, is in [`docs/AUTOMATIONS.md`](docs/AUTOMATIONS.md).
 
 Finished missions feed the learning loop. When a reviewer approves a mission, one headless turn in

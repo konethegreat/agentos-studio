@@ -182,6 +182,8 @@ pub struct MissionView {
     pub wait_until: Option<i64>,
     /// Why the scheduler deferred it, from the last `defer` exchange event.
     pub wait_reason: Option<String>,
+    /// Token counts of the mission's Antigravity worker runs, when any were recorded.
+    pub usage: Option<crate::usage::MissionUsage>,
 }
 
 pub fn list_with_waits(limit: usize) -> Result<Vec<MissionView>> {
@@ -192,31 +194,48 @@ pub fn view(id: &str) -> Result<Option<MissionView>> {
     Ok(get(id)?.map(|m| wrap(vec![m]).remove(0)))
 }
 
-/// Attach the deferral key (the epoch) and the last `defer` event (the reason) to queued
-/// missions. A deferral already in the past is ignored: the scheduler treats it as released.
+/// Attach the deferral key (the epoch), the last `defer` event (the reason) for queued
+/// missions and the recorded Antigravity token usage. A deferral already in the past is
+/// ignored: the scheduler treats it as released.
 fn wrap(rows: Vec<Mission>) -> Vec<MissionView> {
-    if !rows.iter().any(|m| m.status == "queued") {
-        return rows
-            .into_iter()
-            .map(|mission| MissionView {
-                mission,
-                wait_until: None,
-                wait_reason: None,
-            })
-            .collect();
-    }
-    let (untils, reasons) = waits();
+    let (untils, reasons) = if rows.iter().any(|m| m.status == "queued") {
+        waits()
+    } else {
+        Default::default()
+    };
+    let usages = usages();
     rows.into_iter()
         .map(|mission| {
             let wait_until = untils.get(&mission.id).copied();
             let wait_reason = wait_until.and_then(|_| reasons.get(&mission.id).cloned());
             MissionView {
+                usage: usages.get(&mission.id).cloned(),
                 mission,
                 wait_until,
                 wait_reason,
             }
         })
         .collect()
+}
+
+/// Recorded token usage per mission (kv `mission.usage.<id>`).
+fn usages() -> std::collections::HashMap<String, crate::usage::MissionUsage> {
+    let mut out = std::collections::HashMap::new();
+    let Ok(c) = store::open() else {
+        return out;
+    };
+    if let Ok(mut st) = c.prepare("SELECT key, value FROM kv WHERE key LIKE 'mission.usage.%'") {
+        if let Ok(it) = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+            for (key, value) in it.flatten() {
+                if let Some(id) = key.strip_prefix("mission.usage.") {
+                    if let Ok(u) = serde_json::from_str(&value) {
+                        out.insert(id.to_string(), u);
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Future deferrals (kv `mission.defer.<id>`) and the last recorded reason per mission.
@@ -1134,6 +1153,43 @@ mod tests {
                 .expect("queued mission is listed");
             assert_eq!(row.wait_until, None);
             assert_eq!(row.wait_reason, None);
+        });
+    }
+
+    #[test]
+    fn mission_views_carry_recorded_token_usage() {
+        with_db(|| {
+            let m = create(
+                "r",
+                "goal",
+                "tests pass",
+                "implementer",
+                "antigravity",
+                "",
+                "",
+                0.0,
+            )
+            .unwrap();
+            let run = crate::usage::MissionUsage {
+                input_tokens: 10,
+                output_tokens: 5,
+                thinking_tokens: 1,
+                cache_read_tokens: 3,
+                total_tokens: 15,
+                at: 0,
+            };
+            crate::usage::record_mission_usage(&m.id, &run).unwrap();
+            let row = view(&m.id).unwrap().expect("mission view");
+            let usage = row.usage.expect("usage attached to the view");
+            assert_eq!(usage.input_tokens, 10);
+            assert_eq!(usage.output_tokens, 5);
+            assert_eq!(usage.total_tokens, 15);
+            let listed = list_with_waits(10)
+                .unwrap()
+                .into_iter()
+                .find(|r| r.mission.id == m.id)
+                .expect("mission listed");
+            assert_eq!(listed.usage.map(|u| u.total_tokens), Some(15));
         });
     }
 

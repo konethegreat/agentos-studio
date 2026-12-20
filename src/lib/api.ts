@@ -593,6 +593,16 @@ export interface ChatEvent {
   stopped?: boolean;
 }
 
+/** Token counts of a mission's Antigravity worker runs, from the result event of its stream-json output. */
+export interface MissionUsage {
+  input_tokens: number;
+  output_tokens: number;
+  thinking_tokens: number;
+  cache_read_tokens: number;
+  total_tokens: number;
+  at: number;
+}
+
 export interface Mission {
   id: string;
   repo: string;
@@ -618,6 +628,8 @@ export interface Mission {
   wait_until: number | null;
   /** Why the scheduler deferred it, from the last defer exchange event. */
   wait_reason: string | null;
+  /** Recorded Antigravity token usage for this mission, when any worker reported it. */
+  usage: MissionUsage | null;
 }
 
 /** Phase D: a runnable done check on a goal. */
@@ -973,6 +985,7 @@ export interface MissionTimeline {
   asks: number;
   total_cost_usd: number;
   duration_s: number;
+  usage: MissionUsage | null;
 }
 
 export interface TimelineSummary {

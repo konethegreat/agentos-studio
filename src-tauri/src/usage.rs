@@ -13,8 +13,10 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::store;
 
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct SessionUsage {
@@ -284,6 +286,101 @@ pub fn is_flat(provider: &str) -> bool {
     p.starts_with("claude-subscription") || p.starts_with("antigravity-")
 }
 
+/// Token counts of one Antigravity mission run, read from the `usage` object of the `result`
+/// event in the worker's stream-json output. `at` is when Studio recorded it (epoch seconds).
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct MissionUsage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub thinking_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub total_tokens: u64,
+    pub at: i64,
+}
+
+impl MissionUsage {
+    fn add(&mut self, other: &MissionUsage) {
+        self.input_tokens += other.input_tokens;
+        self.output_tokens += other.output_tokens;
+        self.thinking_tokens += other.thinking_tokens;
+        self.cache_read_tokens += other.cache_read_tokens;
+        self.total_tokens += other.total_tokens;
+        self.at = self.at.max(other.at);
+    }
+}
+
+pub fn mission_usage_key(mission_id: &str) -> String {
+    format!("mission.usage.{mission_id}")
+}
+
+/// Parse one Antigravity stream-json line, with or without the worker log's `[stdout] ` prefix.
+/// Only a `result` event carrying a `usage` object yields a value. Pure.
+pub fn parse_agy_result_usage(line: &str) -> Option<MissionUsage> {
+    let raw = line.trim();
+    let raw = raw
+        .strip_prefix("[stdout] ")
+        .or_else(|| raw.strip_prefix("[stderr] "))
+        .unwrap_or(raw);
+    let v: Value = serde_json::from_str(raw).ok()?;
+    if v.get("event").and_then(Value::as_str) != Some("result") {
+        return None;
+    }
+    let u = v.get("result")?.get("usage")?;
+    if !u.is_object() {
+        return None;
+    }
+    let n = |k: &str| u.get(k).and_then(Value::as_u64).unwrap_or(0);
+    let input_tokens = n("input_tokens");
+    let output_tokens = n("output_tokens");
+    let total_tokens = match n("total_tokens") {
+        0 => input_tokens + output_tokens,
+        t => t,
+    };
+    Some(MissionUsage {
+        input_tokens,
+        output_tokens,
+        thinking_tokens: n("thinking_tokens"),
+        cache_read_tokens: n("cache_read_tokens"),
+        total_tokens,
+        at: 0,
+    })
+}
+
+/// The last `result` usage found in an Antigravity worker log. Pure.
+pub fn agy_usage_from_log(log: &str) -> Option<MissionUsage> {
+    log.lines().filter_map(parse_agy_result_usage).next_back()
+}
+
+/// Read one mission's recorded usage from the store. `None` when nothing was recorded.
+pub fn mission_usage_in(c: &Connection, mission_id: &str) -> Option<MissionUsage> {
+    let raw = store::kv_get(c, &mission_usage_key(mission_id))
+        .ok()
+        .flatten()?;
+    serde_json::from_str(&raw).ok()
+}
+
+pub fn mission_usage(mission_id: &str) -> Option<MissionUsage> {
+    mission_usage_in(&store::open().ok()?, mission_id)
+}
+
+/// Add one worker run's usage to the mission's totals in kv `mission.usage.<id>`.
+pub fn record_mission_usage_in(c: &Connection, mission_id: &str, run: &MissionUsage) -> Result<()> {
+    let mut total = mission_usage_in(c, mission_id).unwrap_or_default();
+    let mut added = run.clone();
+    added.at = if run.at > 0 { run.at } else { store::now() };
+    total.add(&added);
+    store::kv_set(
+        c,
+        &mission_usage_key(mission_id),
+        &serde_json::to_string(&total)?,
+    )
+}
+
+pub fn record_mission_usage(mission_id: &str, run: &MissionUsage) -> Result<()> {
+    record_mission_usage_in(&store::open()?, mission_id, run)
+}
+
 /// Metered spend of Hermes sessions, from `state.db`: each session's `estimated_cost_usd` (or
 /// `actual_cost_usd` when Hermes has one), skipping flat-rate providers. Unknown ids count zero.
 pub fn metered_cost_of(c: &rusqlite::Connection, session_ids: &[String]) -> f64 {
@@ -346,5 +443,81 @@ mod tests {
         assert_eq!(flat.len(), 2);
         assert!(flat.iter().all(|x| x.remaining_usd.is_none()));
         assert!(flat.iter().all(|x| !x.note.is_empty()));
+    }
+
+    #[test]
+    fn agy_result_event_carries_token_usage() {
+        let line = "[stdout] {\"event\":\"result\",\"result\":{\"conversation_id\":\"c1\",\"status\":\"SUCCESS\",\"response\":\"\",\"duration_seconds\":166.9,\"num_turns\":1,\"usage\":{\"input_tokens\":100613,\"output_tokens\":3197,\"thinking_tokens\":530,\"cache_read_tokens\":198717,\"total_tokens\":103810}}}";
+        let u = parse_agy_result_usage(line).expect("result usage parses");
+        assert_eq!(u.input_tokens, 100_613);
+        assert_eq!(u.output_tokens, 3_197);
+        assert_eq!(u.thinking_tokens, 530);
+        assert_eq!(u.cache_read_tokens, 198_717);
+        assert_eq!(u.total_tokens, 103_810);
+        assert_eq!(u.at, 0);
+    }
+
+    #[test]
+    fn agy_usage_lines_other_than_result_are_ignored() {
+        assert!(parse_agy_result_usage(
+            "{\"event\":\"tool\",\"result\":{\"usage\":{\"input_tokens\":5}}}"
+        )
+        .is_none());
+        assert!(parse_agy_result_usage(
+            "{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\"}}"
+        )
+        .is_none());
+        assert!(parse_agy_result_usage("not json").is_none());
+        assert!(parse_agy_result_usage(
+            "[stderr] {\"event\":\"result\",\"result\":{\"usage\":{\"input_tokens\":1}}}"
+        )
+        .is_some());
+    }
+
+    #[test]
+    fn agy_log_takes_the_last_result_and_falls_back_to_input_plus_output() {
+        let log = "===== antigravity worker started =====\n\
+[stdout] {\"event\":\"result\",\"result\":{\"usage\":{\"input_tokens\":10,\"output_tokens\":5,\"total_tokens\":15}}}\n\
+[stderr] warning: something\n\
+[stdout] {\"event\":\"result\",\"result\":{\"usage\":{\"input_tokens\":100,\"output_tokens\":20,\"thinking_tokens\":4}}}\n";
+        let u = agy_usage_from_log(log).expect("last result usage");
+        assert_eq!(u.input_tokens, 100);
+        assert_eq!(u.output_tokens, 20);
+        assert_eq!(u.thinking_tokens, 4);
+        assert_eq!(u.total_tokens, 120, "total falls back to input plus output");
+        assert!(agy_usage_from_log("no result line").is_none());
+    }
+
+    #[test]
+    fn recorded_mission_usage_is_stored_and_accumulated() {
+        let c = store::test_conn();
+        let first = MissionUsage {
+            input_tokens: 100,
+            output_tokens: 20,
+            thinking_tokens: 4,
+            cache_read_tokens: 50,
+            total_tokens: 120,
+            at: 0,
+        };
+        record_mission_usage_in(&c, "M-007", &first).unwrap();
+        let got = mission_usage_in(&c, "M-007").expect("stored usage");
+        assert_eq!(got.input_tokens, 100);
+        assert!(got.at > 0, "recording stamps the time");
+        let second = MissionUsage {
+            input_tokens: 10,
+            output_tokens: 5,
+            thinking_tokens: 1,
+            cache_read_tokens: 0,
+            total_tokens: 15,
+            at: 0,
+        };
+        record_mission_usage_in(&c, "M-007", &second).unwrap();
+        let sum = mission_usage_in(&c, "M-007").unwrap();
+        assert_eq!(sum.input_tokens, 110);
+        assert_eq!(sum.output_tokens, 25);
+        assert_eq!(sum.thinking_tokens, 5);
+        assert_eq!(sum.cache_read_tokens, 50);
+        assert_eq!(sum.total_tokens, 135);
+        assert!(mission_usage_in(&c, "M-404").is_none());
     }
 }
