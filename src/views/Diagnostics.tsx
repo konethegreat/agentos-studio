@@ -41,6 +41,8 @@ export function Diagnostics({
 }) {
   const toast = useToast();
   const [report, setReport] = useState<BootReport | null>(null);
+  const [reportLoading, setReportLoading] = useState(true);
+  const [reportErr, setReportErr] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [checking, setChecking] = useState(false);
   const [logName, setLogName] = useState<"boot.log" | "crash.log">("boot.log");
@@ -65,11 +67,24 @@ export function Diagnostics({
     [],
   );
 
+  const loadReport = useCallback(async () => {
+    setReportLoading(true);
+    try {
+      setReport(await api.bootSnapshot());
+      setReportErr(null);
+    } catch (e) {
+      setReportErr(errorText(e));
+      toast("error", errorText(e));
+    } finally {
+      setReportLoading(false);
+    }
+  }, [toast]);
+
   useEffect(() => {
-    void api.bootSnapshot().then(setReport).catch((e) => toast("error", errorText(e)));
+    void loadReport();
     void api.envRepairStatus().then(setRepair).catch((e) => toast("error", errorText(e)));
     void loadLog("boot.log");
-  }, [loadLog, toast]);
+  }, [loadLog, loadReport, toast]);
 
   useEffect(() => {
     let stop: (() => void) | undefined;
@@ -100,6 +115,7 @@ export function Diagnostics({
     try {
       const r = await api.bootRun();
       setReport(r);
+      setReportErr(null);
       await onRefreshStatus();
       toast(r.summary.failed > 0 ? "error" : r.summary.warn > 0 ? "info" : "ok", `Checks finished in ${r.elapsed_ms} ms`);
       void loadLog(logName);
@@ -200,7 +216,21 @@ export function Diagnostics({
           )}
         </Card>
 
-        {!report && <Empty icon={<Loader2 className="size-5 animate-spin" />} title="No startup report yet" hint="Press Re-run checks" />}
+        {!report &&
+          (reportErr ? (
+            <Card className="flex items-center justify-between gap-3 p-4 text-small text-amber-200">
+              <span>The startup report could not be read: {reportErr}</span>
+              <Button size="sm" onClick={() => void loadReport()}>
+                Retry
+              </Button>
+            </Card>
+          ) : (
+            <Empty
+              icon={reportLoading ? <Loader2 className="size-5 animate-spin" /> : undefined}
+              title={reportLoading ? "Reading the startup report" : "No startup report yet"}
+              hint={reportLoading ? "The checks from the last startup load here." : "Press Re-run checks to run them now."}
+            />
+          ))}
 
         {report && (
           <>
