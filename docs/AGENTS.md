@@ -31,7 +31,7 @@ choosing who to hand work to sees what the owner sees.
 
 | Field | Where it comes from |
 |---|---|
-| How it starts | The headless command Studio uses (`hermes kanban`, `claude -p`, `agy`), or "IDE only" for Qoder |
+| How it starts | The headless command Studio uses (`hermes kanban`, `claude -p`, `agy`, `qodercli -p`) |
 | Strengths | Your settings (Edit on the card, kv `agent.strengths.<agent>`), else built-in defaults; roles with two or more decided missions at 60 percent approval or better are added as measured strengths |
 | Tools | What a mission can require of it: git, gh, tests, cli, notion, kanban, web |
 | Cost model | Claude Code, Antigravity and Qoder are flat subscriptions. Hermes follows its active provider: a subscription is flat, `custom` or Ollama is local, anything else is metered |
@@ -79,13 +79,14 @@ agent and returns its final answer to the caller:
 | `hermes` | `hermes chat -Q --oneshot --max-turns 12 --query-file <prompt> --in <folder>` |
 | `claude-code` | `claude -p --output-format json` with only read tools (`Read`, `Grep`, `Glob`) and the hub's `recall`, `project_brief`, `search_shared_memory` |
 | `antigravity` | `agy` with one stream-json line and only `mcp(agentos-hub/*)` allowed |
+| `qoder` | `qodercli -p --output-format text --permission-mode default --max-turns 12` with the read-only allowlist (`mcp__agentos-hub__recall`, `mcp__agentos-hub__project_brief`, `mcp__agentos-hub__search_shared_memory`, `Read`, `Grep`, `Glob`) |
 
 The target runs in the mission's worktree when `mission_id` is given, else in its repository, else in
 Studio's own `asks` folder; never in the home folder. The prompt tells it not to edit, commit or call
 `ask_agent`, `handoff`, `claim_task` or `complete_task`. While an agent answers, kv
 `ask.busy.<agent>` holds a deadline and that agent's own asks are refused, so two agents cannot ask
 each other in a loop (MCP clients do not pass their environment to the hub, so the guard lives in
-`studio.db`). Qoder is IDE only and cannot be asked. The timeout defaults to 120 seconds (10 to 600).
+`studio.db`). Qoder is asked when `qodercli` (or `QODER_CLI_BIN`) is installed and refused otherwise. The timeout defaults to 120 seconds (10 to 600).
 
 Every ask and every answer (or failure) is a row in the exchange log with the duration; a metered
 Hermes answer adds its cost to the mission's spend.
