@@ -83,6 +83,8 @@ export function GitHubView({ repos, onAskHermes }: { repos: RepoInfo[]; onAskHer
   const [issues, setIssues] = useState<GhIssue[]>([]);
   const [runs, setRuns] = useState<GhRun[]>([]);
   const [branches, setBranches] = useState<GhBranch[]>([]);
+  const [branch, setBranch] = useState<string>("");
+  const [appliedBranch, setAppliedBranch] = useState<string>("");
   const [commits, setCommits] = useState<GhCommit[]>([]);
   const [branch, setBranch] = useState<string>("");
   const [sel, setSel] = useState<{ kind: Tab; id: number } | null>(null);
@@ -123,18 +125,18 @@ export function GitHubView({ repos, onAskHermes }: { repos: RepoInfo[]; onAskHer
     try {
       if (tab === "prs") setPrs(await studio.gh.prs(repo, state));
       if (tab === "issues") setIssues(await studio.gh.issues(repo, state === "merged" ? "closed" : state));
-      if (tab === "actions") setRuns(await studio.gh.runs(repo, branch || null));
+      if (tab === "actions") setRuns(await studio.gh.runs(repo, appliedBranch || null));
       if (tab === "branches") setBranches(await studio.gh.branches(repo));
       if (tab === "commits") {
         if (!branches.length) setBranches(await studio.gh.branches(repo));
-        setCommits(await studio.gh.commits(repo, branch || null));
+        setCommits(await studio.gh.commits(repo, appliedBranch || null));
       }
     } catch (e) {
       toast("error", errorText(e));
     } finally {
       setLoading(false);
     }
-  }, [auth?.logged_in, branch, branches.length, repo, state, tab, toast]);
+  }, [appliedBranch, auth?.logged_in, branches.length, repo, state, tab, toast]);
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { setSel(null); }, [repo, tab]);
@@ -256,7 +258,21 @@ export function GitHubView({ repos, onAskHermes }: { repos: RepoInfo[]; onAskHer
             </select>
           )}
           {(tab === "actions" || tab === "commits") && (
-            <input value={branch} onChange={(e) => setBranch(e.target.value)} onKeyDown={(e) => e.key === "Enter" && void load()} placeholder="branch (default)" aria-label="Branch" list="gh-branches" className="h-7 w-44 rounded-md border border-line bg-card px-2 text-label text-slate-300 outline-none" />
+            <input
+              value={branch}
+              onChange={(e) => setBranch(e.target.value)}
+              onBlur={() => setAppliedBranch(branch.trim())}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter") return;
+                const next = branch.trim();
+                if (next === appliedBranch) void load();
+                else setAppliedBranch(next);
+              }}
+              placeholder="branch (default)"
+              aria-label="Branch"
+              list="gh-branches"
+              className="h-7 w-44 rounded-md border border-line bg-card px-2 text-label text-slate-300 outline-none"
+            />
           )}
           <datalist id="gh-branches">
             {branches.map((b) => (
@@ -339,6 +355,7 @@ export function GitHubView({ repos, onAskHermes }: { repos: RepoInfo[]; onAskHer
                     key={b.name}
                     onClick={() => {
                       setBranch(b.name);
+                      setAppliedBranch(b.name);
                       setTab("commits");
                     }}
                   >
@@ -498,9 +515,22 @@ function parseDiff(diff: string): DiffRow[] {
   return rows;
 }
 
+function DetailError({ label, error, onRetry }: { label: string; error: string; onRetry: () => void }) {
+  return (
+    <Card className="m-5 p-4">
+      <div className="text-sm font-semibold text-slate-100">{label}</div>
+      <p className="mt-1 text-small text-slate-400">{error}</p>
+      <Button className="mt-3" size="sm" onClick={onRetry} icon={<RefreshCw className="size-3.5" />}>
+        Retry
+      </Button>
+    </Card>
+  );
+}
+
 function PrDetail({ repo, number, act, localPath, onAskHermes }: DetailProps & { number: number }) {
   const toast = useToast();
   const [pr, setPr] = useState<GhPrDetail | null>(null);
+  const [err, setErr] = useState<string | null>(null);
   const [diff, setDiff] = useState<string | null>(null);
   const [why, setWhy] = useState<Provenance | null>(null);
   const [busyWhy, setBusyWhy] = useState(false);
@@ -508,13 +538,22 @@ function PrDetail({ repo, number, act, localPath, onAskHermes }: DetailProps & {
   const [del, setDel] = useState(true);
   const [review, setReview] = useState("comment");
   const reload = useCallback(() => {
+    setErr(null);
     studio.gh
       .pr(repo, number)
-      .then(setPr)
-      .catch((e) => toast("error", errorText(e)));
+      .then((p) => {
+        setPr(p);
+        setErr(null);
+      })
+      .catch((e) => {
+        const text = errorText(e);
+        setErr(text);
+        toast("error", text);
+      });
   }, [number, repo, toast]);
   useEffect(() => {
     setPr(null);
+    setErr(null);
     setDiff(null);
     setWhy(null);
     reload();
@@ -532,7 +571,10 @@ function PrDetail({ repo, number, act, localPath, onAskHermes }: DetailProps & {
     }
   }
 
-  if (!pr) return <Loader2 className="mx-auto mt-10 size-5 animate-spin text-slate-500" />;
+  if (!pr) {
+    if (err) return <DetailError label={`Pull request #${number} could not be loaded`} error={err} onRetry={reload} />;
+    return <Loader2 className="mx-auto mt-10 size-5 animate-spin text-slate-500" />;
+  }
   const checks = pr.statusCheckRollup ?? [];
   return (
     <div className="space-y-4 p-5">
@@ -696,17 +738,30 @@ function guardedReview(repo: string, number: number, event: string, body: string
 function IssueDetail({ repo, number, act, localPath, onAskHermes }: DetailProps & { number: number }) {
   const toast = useToast();
   const [issue, setIssue] = useState<GhIssueDetail | null>(null);
+  const [err, setErr] = useState<string | null>(null);
   const reload = useCallback(() => {
+    setErr(null);
     studio.gh
       .issue(repo, number)
-      .then(setIssue)
-      .catch((e) => toast("error", errorText(e)));
+      .then((i) => {
+        setIssue(i);
+        setErr(null);
+      })
+      .catch((e) => {
+        const text = errorText(e);
+        setErr(text);
+        toast("error", text);
+      });
   }, [number, repo, toast]);
   useEffect(() => {
     setIssue(null);
+    setErr(null);
     reload();
   }, [reload]);
-  if (!issue) return <Loader2 className="mx-auto mt-10 size-5 animate-spin text-slate-500" />;
+  if (!issue) {
+    if (err) return <DetailError label={`Issue #${number} could not be loaded`} error={err} onRetry={reload} />;
+    return <Loader2 className="mx-auto mt-10 size-5 animate-spin text-slate-500" />;
+  }
   return (
     <div className="space-y-4 p-5">
       <div>
@@ -755,17 +810,33 @@ function IssueDetail({ repo, number, act, localPath, onAskHermes }: DetailProps 
 function RunDetail({ repo, id, act, localPath, onAskHermes }: DetailProps & { id: number }) {
   const toast = useToast();
   const [run, setRun] = useState<GhRunDetail | null>(null);
+  const [err, setErr] = useState<string | null>(null);
   const [log, setLog] = useState<string | null>(null);
   const [loadingLog, setLoadingLog] = useState(false);
-  useEffect(() => {
-    setRun(null);
-    setLog(null);
+  const reload = useCallback(() => {
+    setErr(null);
     studio.gh
       .run(repo, id)
-      .then(setRun)
-      .catch((e) => toast("error", errorText(e)));
+      .then((r) => {
+        setRun(r);
+        setErr(null);
+      })
+      .catch((e) => {
+        const text = errorText(e);
+        setErr(text);
+        toast("error", text);
+      });
   }, [id, repo, toast]);
-  if (!run) return <Loader2 className="mx-auto mt-10 size-5 animate-spin text-slate-500" />;
+  useEffect(() => {
+    setRun(null);
+    setErr(null);
+    setLog(null);
+    reload();
+  }, [reload]);
+  if (!run) {
+    if (err) return <DetailError label={`Workflow run ${id} could not be loaded`} error={err} onRetry={reload} />;
+    return <Loader2 className="mx-auto mt-10 size-5 animate-spin text-slate-500" />;
+  }
   const failed = run.conclusion && run.conclusion !== "success" && run.status === "completed";
   return (
     <div className="space-y-4 p-5">
@@ -792,13 +863,13 @@ function RunDetail({ repo, id, act, localPath, onAskHermes }: DetailProps & { id
             >
               Ask Hermes to diagnose
             </Button>
-            <Button size="sm" onClick={() => void act((a) => studio.gh.rerun(repo, id, true, a))}>
+            <Button size="sm" onClick={() => void act((a) => studio.gh.rerun(repo, id, true, a)).then((ok) => ok && reload())}>
               Re-run failed jobs
             </Button>
           </>
         )}
         {run.status === "completed" && (
-          <Button size="sm" variant="ghost" onClick={() => void act((a) => studio.gh.rerun(repo, id, false, a))}>
+          <Button size="sm" variant="ghost" onClick={() => void act((a) => studio.gh.rerun(repo, id, false, a)).then((ok) => ok && reload())}>
             Re-run all jobs
           </Button>
         )}
