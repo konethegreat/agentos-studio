@@ -434,6 +434,7 @@ pub fn run_gui() {
             ops::clear_update_choice,
             ops::list_update_backups,
             ops::rollback_update,
+            ops::update_jobs,
             ops::update_auto_apply,
             ops::set_update_auto_apply,
             ops::org_snapshot,

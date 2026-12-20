@@ -904,6 +904,13 @@ signed with minisign, and the app verifies that signature against its embedded p
 the setup program runs, so a checksum served by a different account is not enough to install
 anything.
 
+Every update or rollback is one job with its own id, state (`running`, `done` or `failed`), start and
+finish time and a bounded log (the last 200 lines; the newest 30 jobs are kept). `update_jobs`
+returns them and `agentos://update-job` fires on start and finish, so Update Center lists **Recent
+jobs** with each log line on click, and a job that was still running when the window reloaded keeps
+showing instead of vanishing. A second update or rollback for the same product is refused while one
+is running.
+
 Every update is recorded first, under `%APPDATA%\agentos-studio\backups` (or the platform config directory):
 
 | Product | Backup | Update | Roll back |

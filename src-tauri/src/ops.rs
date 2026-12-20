@@ -133,6 +133,11 @@ pub async fn rollback_update(
     blocking(move || updates::rollback(app, &backup_id, approved.unwrap_or(false))).await
 }
 
+#[tauri::command]
+pub async fn update_jobs() -> CmdResult<Vec<updates::UpdateJob>> {
+    blocking(|| Ok(updates::recent_jobs())).await
+}
+
 // ------------------------------------------------------------------ organisation
 
 #[tauri::command]

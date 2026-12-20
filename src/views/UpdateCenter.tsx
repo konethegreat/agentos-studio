@@ -1,9 +1,9 @@
-import { ArchiveRestore, BellOff, CheckCircle2, Clock, ExternalLink as ExternalIcon, HelpCircle, Loader2, RefreshCw, Undo2 } from "lucide-react";
+import { ArchiveRestore, BellOff, CheckCircle2, Clock, ExternalLink as ExternalIcon, HelpCircle, Loader2, RefreshCw, Undo2, XCircle } from "lucide-react";
 import { useState } from "react";
 import { Badge, Button, Card, ExternalLink } from "../components/ui";
 import { useUpdates } from "../components/Updates";
 import { useCli } from "../components/CliDrawer";
-import type { BackupManifest, ProductUpdate, UpdatePolicy } from "../lib/studio";
+import type { BackupManifest, ProductUpdate, UpdateJob, UpdatePolicy } from "../lib/studio";
 
 function when(ts: number | null | undefined) {
   if (!ts) return "never";
@@ -161,6 +161,51 @@ function BackupRow({ b }: { b: BackupManifest }) {
   );
 }
 
+function JobRow({ j }: { j: UpdateJob }) {
+  const [open, setOpen] = useState(false);
+  const u = useUpdates();
+  const name = u.products.find((p) => p.product === j.product)?.label ?? j.product;
+  const action = j.action === "update.rollback" ? "Rollback" : "Update";
+  const took = j.finished_at ? Math.max(0, j.finished_at - j.started_at) : null;
+  const last = j.lines[j.lines.length - 1]?.line ?? "";
+  return (
+    <div className="border-b border-line last:border-0">
+      <button onClick={() => setOpen((o) => !o)} className="flex w-full items-center gap-2 px-4 py-2 text-left text-xs hover:bg-white/[0.02]" aria-expanded={open}>
+        {j.state === "running" ? (
+          <Loader2 className="size-3.5 shrink-0 animate-spin text-sky-300" />
+        ) : j.state === "done" ? (
+          <CheckCircle2 className="size-3.5 shrink-0 text-emerald-300" />
+        ) : (
+          <XCircle className="size-3.5 shrink-0 text-red-300" />
+        )}
+        <span className="shrink-0 font-medium text-slate-200">
+          {action} {name}
+        </span>
+        <span className="shrink-0 text-label text-slate-500">
+          {when(j.started_at)}
+          {took !== null ? ` · ${took}s` : ""}
+        </span>
+        <span className="min-w-0 flex-1 truncate text-right text-label text-slate-500">{last}</span>
+      </button>
+      {open && (
+        <div className="max-h-56 overflow-y-auto border-t border-line bg-canvas/60 px-4 py-2 font-mono text-small leading-relaxed">
+          {j.lines.length === 0 && <div className="text-slate-600">No output recorded.</div>}
+          {j.lines.map((l, i) => (
+            <div
+              key={i}
+              className={
+                l.level === "error" ? "text-red-300" : l.level === "ok" ? "text-emerald-300" : l.level === "cmd" || l.level === "step" ? "text-sky-300" : l.level === "err" ? "text-amber-300/90" : "text-slate-300"
+              }
+            >
+              {l.line || "\u00a0"}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function UpdateCenter() {
   const u = useUpdates();
   const order = ["hermes", "claude-code", "antigravity", "qoder", "hermes-plugins", "studio"];
@@ -226,6 +271,17 @@ export function UpdateCenter() {
                 >
                   {l.line || "\u00a0"}
                 </div>
+              ))}
+            </div>
+          </Card>
+        )}
+
+        {u.jobs.length > 0 && (
+          <Card className="p-0">
+            <div className="border-b border-line px-4 py-2 text-xs font-medium text-slate-200">Recent jobs</div>
+            <div className="max-h-72 overflow-y-auto">
+              {u.jobs.slice(0, 10).map((j) => (
+                <JobRow key={j.id} j={j} />
               ))}
             </div>
           </Card>

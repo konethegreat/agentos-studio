@@ -37,6 +37,7 @@ use crate::{permissions, procs, store};
 
 pub const EV_UPDATES: &str = "agentos://updates";
 pub const EV_UPDATE_PROGRESS: &str = "agentos://update-progress";
+pub const EV_UPDATE_JOB: &str = "agentos://update-job";
 
 pub const STUDIO_REPO: &str = "konethegreat/agentos-studio";
 
@@ -1216,6 +1217,125 @@ pub fn parse_snapshot_id(text: &str) -> Option<String> {
 
 // ---------------------------------------------------------------- runners
 
+pub const MAX_JOB_LINES: usize = 200;
+pub const MAX_KEPT_JOBS: usize = 30;
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct JobLine {
+    pub at: i64,
+    pub level: String,
+    pub line: String,
+}
+
+/// One update or rollback job as the Update Center sees it, with its bounded log so a job that
+/// was running when the window reloaded is still visible.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct UpdateJob {
+    pub id: String,
+    pub product: String,
+    pub action: String,
+    /// `running`, `done` or `failed`.
+    pub state: String,
+    pub lines: Vec<JobLine>,
+    pub started_at: i64,
+    pub finished_at: Option<i64>,
+    pub ok: Option<bool>,
+}
+
+impl UpdateJob {
+    pub fn running(&self) -> bool {
+        self.state == "running"
+    }
+}
+
+#[derive(Default)]
+pub struct JobRegistry {
+    jobs: Vec<UpdateJob>,
+}
+
+impl JobRegistry {
+    pub fn start(&mut self, id: &str, product: &str, action: &str, at: i64) -> Result<(), String> {
+        if let Some(j) = self
+            .jobs
+            .iter()
+            .find(|j| j.running() && j.product == product)
+        {
+            return Err(format!(
+                "{} already has a running update job ({})",
+                label(product),
+                j.id
+            ));
+        }
+        self.jobs.push(UpdateJob {
+            id: id.into(),
+            product: product.into(),
+            action: action.into(),
+            state: "running".into(),
+            lines: Vec::new(),
+            started_at: at,
+            finished_at: None,
+            ok: None,
+        });
+        if self.jobs.len() > MAX_KEPT_JOBS {
+            let drop_n = self.jobs.len() - MAX_KEPT_JOBS;
+            self.jobs.drain(0..drop_n);
+        }
+        Ok(())
+    }
+
+    pub fn line(&mut self, id: &str, at: i64, level: &str, line: &str) {
+        let Some(j) = self.jobs.iter_mut().find(|j| j.id == id) else {
+            return;
+        };
+        if j.lines.len() >= MAX_JOB_LINES {
+            j.lines.remove(0);
+        }
+        j.lines.push(JobLine {
+            at,
+            level: level.into(),
+            line: line.into(),
+        });
+    }
+
+    pub fn finish(&mut self, id: &str, at: i64, ok: bool, line: &str) -> Option<UpdateJob> {
+        self.line(id, at, if ok { "ok" } else { "error" }, line);
+        let j = self.jobs.iter_mut().find(|j| j.id == id)?;
+        j.state = if ok { "done" } else { "failed" }.into();
+        j.finished_at = Some(at);
+        j.ok = Some(ok);
+        Some(j.clone())
+    }
+
+    pub fn get(&self, id: &str) -> Option<&UpdateJob> {
+        self.jobs.iter().find(|j| j.id == id)
+    }
+
+    pub fn running_for(&self, product: &str) -> Option<&UpdateJob> {
+        self.jobs
+            .iter()
+            .find(|j| j.running() && j.product == product)
+    }
+
+    /// Newest first.
+    pub fn recent(&self) -> Vec<UpdateJob> {
+        self.jobs.iter().rev().cloned().collect()
+    }
+}
+
+fn registry() -> &'static std::sync::Mutex<JobRegistry> {
+    static REG: std::sync::OnceLock<std::sync::Mutex<JobRegistry>> = std::sync::OnceLock::new();
+    REG.get_or_init(|| std::sync::Mutex::new(JobRegistry::default()))
+}
+
+/// Recent update jobs, newest first.
+pub fn recent_jobs() -> Vec<UpdateJob> {
+    registry().lock().map(|g| g.recent()).unwrap_or_default()
+}
+
+fn emit_job(app: &AppHandle, job: &UpdateJob) {
+    let _ = app.emit(EV_UPDATE_JOB, job);
+}
+
 #[derive(Serialize, Clone, Debug)]
 pub struct ProgressEvent {
     pub job: String,
@@ -1235,26 +1355,38 @@ struct Progress {
 
 impl Progress {
     fn emit(&self, level: &str, line: impl Into<String>) {
+        let line = line.into();
+        if let Ok(mut g) = registry().lock() {
+            g.line(&self.job, store::now(), level, &line);
+        }
         let _ = self.app.emit(
             EV_UPDATE_PROGRESS,
             ProgressEvent {
                 job: self.job.clone(),
                 product: self.product.clone(),
                 level: level.into(),
-                line: line.into(),
+                line,
                 done: false,
                 ok: None,
             },
         );
     }
     fn finish(&self, ok: bool, line: impl Into<String>) {
+        let line = line.into();
+        let finished = registry()
+            .lock()
+            .ok()
+            .and_then(|mut g| g.finish(&self.job, store::now(), ok, &line));
+        if let Some(job) = finished {
+            emit_job(&self.app, &job);
+        }
         let _ = self.app.emit(
             EV_UPDATE_PROGRESS,
             ProgressEvent {
                 job: self.job.clone(),
                 product: self.product.clone(),
                 level: if ok { "ok" } else { "error" }.into(),
-                line: line.into(),
+                line,
                 done: true,
                 ok: Some(ok),
             },
@@ -1324,8 +1456,8 @@ fn spawn_job(
     action: &'static str,
     target: String,
     f: impl FnOnce(&Progress) -> Result<String> + Send + 'static,
-) -> String {
-    spawn_job_joined(app, product, action, target, f).0
+) -> Result<String> {
+    Ok(spawn_job_joined(app, product, action, target, f)?.0)
 }
 
 fn spawn_job_joined(
@@ -1334,8 +1466,18 @@ fn spawn_job_joined(
     action: &'static str,
     target: String,
     f: impl FnOnce(&Progress) -> Result<String> + Send + 'static,
-) -> (String, std::thread::JoinHandle<()>) {
+) -> Result<(String, std::thread::JoinHandle<()>)> {
     let job = store::new_id();
+    {
+        let mut g = registry()
+            .lock()
+            .map_err(|_| anyhow!("the update job registry is unavailable"))?;
+        g.start(&job, product, action, store::now())
+            .map_err(|e| anyhow!(e))?;
+        if let Some(view) = g.get(&job) {
+            emit_job(&app, view);
+        }
+    }
     let pg = Progress {
         app,
         job: job.clone(),
@@ -1358,7 +1500,7 @@ fn spawn_job_joined(
             pg.finish(false, format!("{e:#}"));
         }
     });
-    (job, handle)
+    Ok((job, handle))
 }
 
 fn studio_asset(rel: &Release) -> Option<&ReleaseAsset> {
@@ -1720,7 +1862,7 @@ fn start_apply(app: AppHandle, product: &str) -> Result<(String, std::thread::Jo
     let to = status.latest.clone().unwrap_or_default();
     let product_s = product.to_string();
     let app2 = app.clone();
-    Ok(spawn_job_joined(
+    spawn_job_joined(
         app,
         product,
         "update.apply",
@@ -1861,7 +2003,7 @@ fn start_apply(app: AppHandle, product: &str) -> Result<(String, std::thread::Jo
                 }
             }
         },
-    ))
+    )
 }
 
 /// `updates.auto_apply`: `cli` (default) updates every CLI tool without a click, `all` adds
@@ -1936,7 +2078,7 @@ pub fn rollback(app: AppHandle, backup_id: &str, approved: bool) -> Result<Strin
     permissions::guard("update.rollback", &m.product, &summary, approved)?;
     let product = m.product.clone();
     let app2 = app.clone();
-    Ok(spawn_job(
+    spawn_job(
         app,
         &product,
         "update.rollback",
@@ -2003,7 +2145,7 @@ pub fn rollback(app: AppHandle, backup_id: &str, approved: bool) -> Result<Strin
             }
         }
         },
-    ))
+    )
 }
 
 #[cfg(test)]
@@ -2342,5 +2484,51 @@ b49b8f4d1316fc78ab347253eee08dc392a808acc39a2c079af381125a232ace  AgentOS.Studio
         ] {
             assert!(safe_asset_name(name).is_ok(), "{name:?} was refused");
         }
+    }
+
+    #[test]
+    fn job_registry_refuses_a_second_job_for_a_running_product() {
+        let mut g = JobRegistry::default();
+        g.start("j1", "hermes", "update.apply", 100).unwrap();
+        assert!(g.start("j2", "hermes", "update.apply", 101).is_err());
+        assert!(g.start("j3", "claude-code", "update.apply", 102).is_ok());
+        g.line("j1", 103, "out", "one");
+        let done = g.finish("j1", 104, true, "done").unwrap();
+        assert_eq!(done.state, "done");
+        assert_eq!(done.finished_at, Some(104));
+        assert_eq!(done.ok, Some(true));
+        assert_eq!(g.get("j1").unwrap().lines.last().unwrap().line, "done");
+        assert!(g.running_for("hermes").is_none());
+        assert!(g.start("j4", "hermes", "update.apply", 105).is_ok());
+        let failed = g.finish("j3", 106, false, "boom").unwrap();
+        assert_eq!(failed.state, "failed");
+        assert_eq!(failed.ok, Some(false));
+        let recent = g.recent();
+        let ids: Vec<&str> = recent.iter().map(|j| j.id.as_str()).collect();
+        assert_eq!(ids, ["j4", "j3", "j1"]);
+        assert!(g.finish("missing", 107, true, "x").is_none());
+    }
+
+    #[test]
+    fn job_registry_bounds_lines_and_keeps_newest_jobs() {
+        let mut g = JobRegistry::default();
+        g.start("j1", "hermes", "update.apply", 1).unwrap();
+        for i in 0..(MAX_JOB_LINES + 25) {
+            g.line("j1", i as i64, "out", &format!("line {i}"));
+        }
+        let j = g.get("j1").unwrap();
+        assert_eq!(j.lines.len(), MAX_JOB_LINES);
+        assert_eq!(j.lines[0].line, "line 25");
+        assert_eq!(j.lines[0].at, 25);
+        for i in 0..(MAX_KEPT_JOBS + 5) {
+            let id = format!("k{i}");
+            let product = format!("p{i}");
+            g.start(&id, &product, "update.apply", 1000 + i as i64)
+                .unwrap();
+            g.finish(&id, 2000 + i as i64, false, "failed");
+        }
+        assert_eq!(g.recent().len(), MAX_KEPT_JOBS);
+        assert_eq!(g.recent()[0].id, format!("k{}", MAX_KEPT_JOBS + 4));
+        assert!(g.get("j1").is_none());
     }
 }
