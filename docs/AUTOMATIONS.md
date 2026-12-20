@@ -190,8 +190,8 @@ report stay under `%APPDATA%\agentos-studio\qa\<mission-id>\`.
   - None of them ever runs with `--dangerously-skip-permissions`, `--yolo` or a bypass permission mode.
 - **Agents whose CLI is missing.** Qoder runs headless only when `qodercli` is installed, and
   Antigravity only when `agy` is installed. Their
-  missions are offered to them first. If the task is still unclaimed after the IDE pickup wait
-  (Missions > IDE pickup wait, default 30 minutes, kv `missions.ide_wait_minutes`), the tick
+  missions are offered to them first. If the task is still unclaimed after the pickup wait
+  (Missions > Pickup wait, default 30 minutes, kv `missions.ide_wait_minutes`), the tick
   reassigns it to the best installed headless agent (Claude Code, then Antigravity, then Hermes),
   claims the task for it, writes the reason on the task and in kv `mission.note.<id>`, and starts
   its worker. With no headless agent installed the mission is blocked with the reason, never left

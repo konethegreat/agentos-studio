@@ -186,7 +186,7 @@ export function Missions({ repos, target = null }: { repos: string[]; target?: R
       const next = await api.setAutomation(auto.enabled, auto.max_concurrent, n);
       setAuto(next);
       setIdeWait(String(next.ide_wait_minutes));
-      toast("ok", `Qoder and other IDE agents now get ${next.ide_wait_minutes} minutes before a mission is reassigned`);
+      toast("ok", `Agents without a headless CLI now get ${next.ide_wait_minutes} minutes before a mission is reassigned`);
     } catch (e) {
       toast("error", errorText(e));
     }
@@ -440,9 +440,9 @@ export function Missions({ repos, target = null }: { repos: string[]; target?: R
         </label>
         <label
           className="flex items-center gap-1.5 text-slate-400"
-          title="Qoder runs only inside its IDE. Its missions are offered to it first; if it has not picked one up after this many minutes, the mission goes to the best headless agent (Claude Code, then Antigravity, then Hermes) with a note."
+          title="Agents with no headless CLI (or IDE-only agents) are offered their missions first; if none picks one up after this many minutes, the mission goes to the best headless agent (Claude Code, then Antigravity, then Hermes) with a note."
         >
-          IDE pickup wait
+          Pickup wait
           <input
             type="number"
             min={1}
@@ -450,7 +450,7 @@ export function Missions({ repos, target = null }: { repos: string[]; target?: R
             value={ideWait}
             onChange={(e) => setIdeWait(e.target.value)}
             onBlur={() => void saveIdeWait()}
-            aria-label="Minutes an IDE agent has to pick up a mission"
+            aria-label="Minutes an agent with no headless CLI has to pick up a mission"
             className="h-6 w-14 rounded-md border border-line bg-card px-1.5 text-label text-slate-200 outline-none focus:border-emerald-500/50"
           />
           min

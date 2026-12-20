@@ -1282,7 +1282,7 @@ export interface PublicApiCatalog {
   entries: PublicApiEntry[];
 }
 
-/** Scheduler settings. `ide_wait_minutes`: how long an IDE-only agent has to pick up its mission. */
+/** Scheduler settings. `ide_wait_minutes`: how long an agent with no headless CLI has to pick up its mission. */
 export type AutomationStatus = { enabled: boolean; max_concurrent: number; ide_wait_minutes: number };
 export type CatalogRecord = {
   id: string;
