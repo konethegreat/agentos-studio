@@ -99,6 +99,8 @@ export function Missions({ repos, target = null }: { repos: string[]; target?: R
   ];
 
   const [loaded, setLoaded] = useState(false);
+  const [listErr, setListErr] = useState<string | null>(null);
+  const [controlErr, setControlErr] = useState<string | null>(null);
   const [pins, setPins] = useState<Record<string, { provider: string; model: string; source: string; reason: string; shadow?: string }>>({});
   const [routerAuto, setRouterAuto] = useState(false);
   const [authors, setAuthors] = useState<Record<string, string>>({});
@@ -123,36 +125,42 @@ export function Missions({ repos, target = null }: { repos: string[]; target?: R
         void invoke<Record<string, string>>("mission_notion_authors", { ids: blocked })
           .then(setAuthors)
           .catch(() => undefined);
+      setListErr(null);
     } catch (e) {
-      toast("error", errorText(e));
+      const text = errorText(e);
+      setListErr(text);
+      toast("error", text);
     } finally {
       setLoaded(true);
     }
   }
 
-  useEffect(() => {
-    void load();
-    void api
-      .automationStatus()
-      .then((a) => {
+  async function loadControls() {
+    const failures: string[] = [];
+    const soft = <T,>(label: string, p: Promise<T>, apply: (v: T) => void): Promise<void> =>
+      p.then(apply).catch((err: unknown) => {
+        failures.push(`${label}: ${errorText(err)}`);
+      });
+    await Promise.all([
+      soft("automations", api.automationStatus(), (a) => {
         setAuto(a);
         setIdeWait(String(a.ide_wait_minutes));
-      })
-      .catch(() => undefined);
-    void api
-      .budgetStatus()
-      .then((b) => {
+      }),
+      soft("budget", api.budgetStatus(), (b) => {
         setBudgetState(b);
         setBudgetLimit(b.limit_usd > 0 ? b.limit_usd.toFixed(2) : "");
-      })
-      .catch(() => undefined);
-    void api.modelCatalog().then((c) => setProviders(c.providers)).catch(() => undefined);
-    void api
-      .agyModel()
-      .then(([, list]) => setAgyModels(list))
-      .catch(() => undefined);
-    void api.routerVerdicts().then(setRouter).catch(() => undefined);
-    void invoke<boolean>("router_auto").then(setRouterAuto).catch(() => undefined);
+      }),
+      soft("providers", api.modelCatalog(), (c) => setProviders(c.providers)),
+      soft("antigravity models", api.agyModel(), ([, list]) => setAgyModels(list)),
+      soft("router verdicts", api.routerVerdicts(), setRouter),
+      soft("router setting", invoke<boolean>("router_auto"), setRouterAuto),
+    ]);
+    setControlErr(failures.length ? failures.join("; ") : null);
+  }
+
+  useEffect(() => {
+    void load();
+    void loadControls();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -375,7 +383,11 @@ export function Missions({ repos, target = null }: { repos: string[]; target?: R
         <ClipboardCheck className="size-4 text-emerald-300" />
         <span className="text-body-sm font-semibold text-slate-200">Missions</span>
         <span className="text-label text-slate-500">
-          {rows.length === 0 ? "none yet" : `${rows.filter((r) => r.status !== "done" && r.status !== "failed").length} open`}
+          {listErr
+            ? "could not be read"
+            : rows.length === 0
+              ? "none yet"
+              : `${rows.filter((r) => r.status !== "done" && r.status !== "failed").length} open`}
         </span>
         <button
           onClick={() => void toggleAuto()}
@@ -410,6 +422,21 @@ export function Missions({ repos, target = null }: { repos: string[]; target?: R
           <Plus className="size-3.5" /> New mission
         </button>
       </div>
+
+      {(listErr || controlErr) && (
+        <div className="mx-4 mb-2 flex items-center justify-between gap-3 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-small text-amber-200">
+          <span>{listErr ? `Missions could not be read: ${listErr}` : `Automation and budget status could not be read: ${controlErr}`}</span>
+          <button
+            onClick={() => {
+              void load();
+              void loadControls();
+            }}
+            className="shrink-0 rounded-md px-2 py-1 text-label text-amber-100 ring-1 ring-amber-500/30 hover:bg-amber-500/10"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       <div className="px-4 empty:hidden">
         <Guide id="missions.first" className="mb-2" action={{ label: "New mission", run: () => setOpen(true) }} />
