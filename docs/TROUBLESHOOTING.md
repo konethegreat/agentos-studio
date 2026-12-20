@@ -47,10 +47,12 @@ five binaries Studio drives), `hermes` (its configuration), `mcp` (hub registrat
 
 ## Use Diagnostics
 
-Open **System, then Diagnostics**. It shows the last report per step and a button that goes to the
-screen where a fix lives: Setup for installs, sign in and the vault, MCP and Providers for hub
-registration. It also has **Re-run checks**, which runs every check again right away, and tabs for
-`boot.log` and `crash.log` so you do not have to find the folder.
+Open **System, then Diagnostics**. The System checks card at the top lists the live failing check
+behind the top-bar attention chip, with its detail and a **Fix in Setup** button. Below it are the
+last report per startup step and a button that goes to the screen where a fix lives: Setup for
+installs, sign in and the vault, MCP and Providers for hub registration. It also has **Re-check**,
+which refreshes the live stack, **Re-run checks**, which runs every check again right away, and tabs
+for `boot.log` and `crash.log` so you do not have to find the folder.
 
 `ready: true` only means no step failed. Warnings are still worth reading: a missing optional tool
 is a warning, and so is a vault path that no longer exists.

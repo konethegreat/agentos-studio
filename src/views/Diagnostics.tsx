@@ -1,6 +1,7 @@
-import { AlertTriangle, Check, CircleDot, FileText, FolderOpen, Loader2, Play, Wrench, X } from "lucide-react";
+import { AlertTriangle, Check, CircleDot, FileText, FolderOpen, Loader2, Play, RefreshCw, Wrench, X } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { api, errorText, events, type BootReport, type BootStep, type EnvRepairReport } from "../lib/api";
+import { api, errorText, events, type BootReport, type BootStep, type EnvRepairReport, type HermesStatus, type StackStatus } from "../lib/api";
+import { attentionItems } from "../lib/attention";
 import { useToast } from "../components/Toasts";
 import { Badge, Button, Card, Empty } from "../components/ui";
 
@@ -27,16 +28,28 @@ const AREA_LABEL: Record<string, string> = {
  * Diagnostics: the startup report, the crash log, and the two log files this app writes.
  * This is the screen that answers "why did it not start" without a terminal.
  */
-export function Diagnostics({ onFix }: { onFix: (view: string) => void }) {
+export function Diagnostics({
+  stack,
+  hermes,
+  onFix,
+  onRefreshStatus,
+}: {
+  stack: StackStatus | null;
+  hermes: HermesStatus | null;
+  onFix: (view: string) => void;
+  onRefreshStatus: () => Promise<void>;
+}) {
   const toast = useToast();
   const [report, setReport] = useState<BootReport | null>(null);
   const [running, setRunning] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [logName, setLogName] = useState<"boot.log" | "crash.log">("boot.log");
   const [log, setLog] = useState<string>("");
   const [logQuery, setLogQuery] = useState("");
   const [loadingLog, setLoadingLog] = useState(false);
   const [repair, setRepair] = useState<EnvRepairReport | null>(null);
   const [repairing, setRepairing] = useState(false);
+  const attention = attentionItems(stack, hermes);
 
   const loadLog = useCallback(
     async (name: "boot.log" | "crash.log") => {
@@ -71,11 +84,23 @@ export function Diagnostics({ onFix }: { onFix: (view: string) => void }) {
     };
   }, []);
 
+  async function recheck() {
+    setChecking(true);
+    try {
+      await onRefreshStatus();
+    } catch (e) {
+      toast("error", errorText(e));
+    } finally {
+      setChecking(false);
+    }
+  }
+
   async function rerun() {
     setRunning(true);
     try {
       const r = await api.bootRun();
       setReport(r);
+      await onRefreshStatus();
       toast(r.summary.failed > 0 ? "error" : r.summary.warn > 0 ? "info" : "ok", `Checks finished in ${r.elapsed_ms} ms`);
       void loadLog(logName);
     } catch (e) {
@@ -132,6 +157,49 @@ export function Diagnostics({ onFix }: { onFix: (view: string) => void }) {
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8 pt-4">
+        <Card className="mb-4 overflow-hidden">
+          <div className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-2.5">
+            <div className="min-w-0 flex-1">
+              <div className="text-label font-semibold uppercase tracking-wide text-slate-500">System checks</div>
+              <div className="mt-0.5 text-small text-slate-500">
+                {stack
+                  ? `${stack.connected} of ${stack.total} pillars connected. These are the live checks behind the top-bar count.`
+                  : "Checking the live stack."}
+              </div>
+            </div>
+            {stack && attention.length > 0 && (
+              <Badge className={TONE.warn.badge}>{attention.length} need attention</Badge>
+            )}
+            {stack && attention.length === 0 && <Badge className={TONE.ok.badge}>All clear</Badge>}
+            <Button size="sm" variant="ghost" busy={checking} onClick={() => void recheck()} icon={<RefreshCw className="size-3.5" />}>
+              Re-check
+            </Button>
+          </div>
+          {attention.length > 0 ? (
+            <div className="divide-y divide-line/60">
+              {attention.map((item) => (
+                <div key={item.key} className="flex items-start gap-3 px-5 py-2.5">
+                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-amber-300" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-body text-slate-200">{item.label}</span>
+                      {item.pillar && <span className="text-label text-slate-500">{item.pillar}</span>}
+                    </div>
+                    <div className="mt-0.5 break-words text-small leading-relaxed text-amber-100/80">{item.detail}</div>
+                  </div>
+                  <Button size="sm" variant="primary" onClick={() => onFix(item.fix)}>
+                    Fix in Setup
+                  </Button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="px-5 py-3 text-small text-slate-500">
+              {stack ? "Every required check passes." : "The live stack check has not finished yet."}
+            </div>
+          )}
+        </Card>
+
         {!report && <Empty icon={<Loader2 className="size-5 animate-spin" />} title="No startup report yet" hint="Press Re-run checks" />}
 
         {report && (

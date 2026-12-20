@@ -6,6 +6,7 @@ import { useCli } from "./CliDrawer";
 import { NoticeBell } from "./NoticeBell";
 import { useUpdates } from "./Updates";
 import { api, events } from "../lib/api";
+import { attentionItems } from "../lib/attention";
 import { useEffect, useState } from "react";
 
 function Chip({ children, title, onClick, tone = "" }: { children: ReactNode; title?: string; onClick?: () => void; tone?: string }) {
@@ -126,10 +127,10 @@ export function StatusBar({
   // The same report the Update Center shows, so the chip never disagrees with the page.
   const studioUpdate = u.products.find((p) => p.product === "studio" && p.state === "available" && !p.skipped && !p.snoozed_until);
   const hermesOk = Boolean(hermes?.installed && hermes.config_ok);
-  const systemsOk = Boolean(stack && stack.connected === stack.total);
-  const healthy = hermesOk && systemsOk;
-  const missing = stack ? Math.max(0, stack.total - stack.connected) : 0;
-  const needs = healthy ? 0 : missing + (hermesOk ? 0 : 1);
+  const checked = Boolean(stack && hermes);
+  const needs = attentionItems(stack, hermes).length;
+  const healthy = checked && needs === 0;
+  const attentionLabel = `${needs} check${needs === 1 ? " needs" : "s need"} attention`;
 
   return (
     <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-inset px-4">
@@ -179,7 +180,7 @@ export function StatusBar({
       )}
       <button
         onClick={onOpenDiagnostics}
-        title={healthy ? "Every check passed. Open Diagnostics for the report." : `${needs} check${needs === 1 ? "" : "s"} need attention. Open Diagnostics.`}
+        title={healthy ? "Every check passed. Open Diagnostics for the report." : checked ? `${attentionLabel}. Open Diagnostics.` : "Checking the stack. Open Diagnostics."}
         className={`inline-flex h-8 items-center gap-2 rounded-lg px-3 text-xs font-semibold ring-1 transition-colors ${
           healthy
             ? "bg-emerald-500/10 text-emerald-300 ring-emerald-500/30 hover:bg-emerald-500/15"
@@ -187,7 +188,7 @@ export function StatusBar({
         }`}
       >
         {healthy ? <CircleCheck className="size-4" /> : <TriangleAlert className="size-4" />}
-        {healthy ? "Healthy" : stack ? `${needs} need attention` : "Checking"}
+        {healthy ? "Healthy" : checked ? attentionLabel : "Checking"}
       </button>
       <NoticeBell onGo={onGo} />
       <PauseButton />
