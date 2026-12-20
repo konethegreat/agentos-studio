@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Archive,
   CheckCircle2,
@@ -55,6 +55,9 @@ function ScorePills({ s, bar = 0.8 }: { s: ContextProbeScore; bar?: number }) {
 export function ContextLedger() {
   const toast = useToast();
   const [events, setEvents] = useState<ContextEvent[]>([]);
+  const [eventsLoading, setEventsLoading] = useState(true);
+  const [eventsErr, setEventsErr] = useState<string | null>(null);
+  const selectedId = useRef<number | null>(null);
   const [selected, setSelected] = useState<ContextEvent | null>(null);
   const [notePath, setNotePath] = useState<string>("");
   const [noteText, setNoteText] = useState<string>("");
@@ -64,12 +67,15 @@ export function ContextLedger() {
   const [query, setQuery] = useState<string>("");
   const [hits, setHits] = useState<ContextHit[]>([]);
   const [searching, setSearching] = useState(false);
+  const [searchedQuery, setSearchedQuery] = useState("");
+  const [searchErr, setSearchErr] = useState<string | null>(null);
   const [evalReport, setEvalReport] = useState<ContextEvalReport | null>(null);
   const [evaluating, setEvaluating] = useState(false);
 
   const openNote = useCallback(
     async (ev: ContextEvent, overridePath?: string) => {
       const target = overridePath ?? ev.note;
+      selectedId.current = ev.id;
       setSelected(ev);
       setNotePath(target);
       try {
@@ -83,16 +89,21 @@ export function ContextLedger() {
   );
 
   const load = useCallback(async () => {
+    setEventsLoading(true);
     try {
       const rows = await api.contextEvents(200);
       setEvents(rows);
-      if (rows.length > 0 && !selected) {
+      setEventsErr(null);
+      if (rows.length > 0 && selectedId.current === null) {
         void openNote(rows[0]);
       }
     } catch (e) {
+      setEventsErr(errorText(e));
       toast("error", errorText(e));
+    } finally {
+      setEventsLoading(false);
     }
-  }, [openNote, selected, toast]);
+  }, [openNote, toast]);
 
   useEffect(() => {
     void load();
@@ -108,6 +119,7 @@ export function ContextLedger() {
       );
       const rows = await api.contextEvents(200);
       setEvents(rows);
+      setEventsErr(null);
       if (rows.length > 0) {
         void openNote(rows[0]);
       }
@@ -134,15 +146,21 @@ export function ContextLedger() {
   }
 
   async function runSearch() {
-    if (!query.trim()) {
+    const q = query.trim();
+    if (!q) {
       setHits([]);
+      setSearchedQuery("");
+      setSearchErr(null);
       return;
     }
     setSearching(true);
+    setSearchErr(null);
     try {
-      const res = await api.contextSearch(query.trim(), 20);
+      const res = await api.contextSearch(q, 20);
       setHits(res);
+      setSearchedQuery(q);
     } catch (e) {
+      setSearchErr(errorText(e));
       toast("error", errorText(e));
     } finally {
       setSearching(false);
@@ -225,13 +243,28 @@ export function ContextLedger() {
         </button>
       </div>
 
+      {searchErr && (
+        <div className="mt-3 rounded-xl border border-amber-500/30 bg-amber-500/[0.06] px-3 py-2 text-xs text-amber-200">
+          Search failed: {searchErr}
+        </div>
+      )}
+
+      {!searching && !searchErr && searchedQuery && hits.length === 0 && (
+        <div className="mt-3 rounded-xl border border-line bg-sunken px-3 py-2 text-xs text-slate-400">
+          No retrieval hits for {searchedQuery}.
+        </div>
+      )}
+
       {hits.length > 0 && (
         <div className="mt-3 rounded-xl border border-line bg-sunken p-3">
           <div className="mb-2 flex items-center justify-between text-xs text-slate-400">
             <span>{hits.length} retrieval hits across transcripts and notes</span>
             <button
               type="button"
-              onClick={() => setHits([])}
+              onClick={() => {
+                setHits([]);
+                setSearchedQuery("");
+              }}
               className="text-2xs text-slate-500 hover:text-slate-300"
             >
               Clear
@@ -264,7 +297,26 @@ export function ContextLedger() {
             </h2>
             <span className="text-2xs text-slate-500">Append-only ledger</span>
           </div>
-          {events.length === 0 ? (
+          {eventsErr && events.length > 0 && (
+            <div className="mb-2 flex items-center justify-between gap-2 rounded-lg bg-amber-500/[0.06] px-2.5 py-1.5 text-2xs text-amber-200 ring-1 ring-amber-500/25">
+              <span className="min-w-0 truncate">Refresh failed: {eventsErr}</span>
+              <button type="button" onClick={() => void load()} className="shrink-0 underline">
+                Retry
+              </button>
+            </div>
+          )}
+          {eventsLoading && events.length === 0 ? (
+            <div className="flex flex-1 items-center justify-center py-12 text-xs text-slate-500">
+              Reading the ledger...
+            </div>
+          ) : eventsErr && events.length === 0 ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-2 py-12 text-center text-xs text-amber-200">
+              <p>The ledger could not be read: {eventsErr}</p>
+              <button type="button" onClick={() => void load()} className="rounded-lg bg-white/[0.06] px-3 py-1.5 text-slate-200 hover:bg-white/[0.1]">
+                Retry
+              </button>
+            </div>
+          ) : events.length === 0 ? (
             <div className="flex flex-1 flex-col items-center justify-center py-12 text-center text-xs text-slate-500">
               <p>No compaction events recorded yet.</p>
               <p className="mt-1">
