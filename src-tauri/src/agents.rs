@@ -126,7 +126,7 @@ pub fn default_strengths(agent: &str) -> Vec<String> {
         ],
         "claude-code" => &["coding", "refactoring", "tests", "review"],
         "antigravity" => &["coding", "frontend", "second opinion"],
-        "qoder" => &["coding", "ide work"],
+        "qoder" => &["coding", "refactoring", "tests"],
         _ => &[],
     };
     s.iter().map(|x| x.to_string()).collect()
@@ -138,7 +138,7 @@ pub fn default_tools(agent: &str) -> Vec<String> {
         "hermes" => &["git", "gh", "cli", "notion", "kanban", "web"],
         "claude-code" => &["git", "gh", "tests"],
         "antigravity" => &["git", "gh", "tests"],
-        "qoder" => &["git"],
+        "qoder" => &["git", "gh", "tests"],
         _ => &[],
     };
     s.iter().map(|x| x.to_string()).collect()
@@ -637,8 +637,13 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(build("claude-code", &ready).health, "ready");
-        assert_eq!(build("qoder", &ready).health, "ready");
-        assert!(build("qoder", &ready).start.starts_with("qodercli -p"));
+        let qoder = build("qoder", &ready);
+        assert_eq!(qoder.health, "ready");
+        assert!(qoder.start.starts_with("qodercli -p"));
+        for tool in ["git", "gh", "tests"] {
+            assert!(qoder.tools.contains(&tool.to_string()), "{:?}", qoder.tools);
+        }
+        assert!(!qoder.health.contains("ide only"));
         let missing = Inputs {
             installed: false,
             ..ready.clone()

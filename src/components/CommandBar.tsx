@@ -88,7 +88,7 @@ export function CommandBar({ repos, onDispatched }: { repos: RepoInfo[]; onDispa
           ))}
         </div>
         <span className="ml-auto text-label text-slate-600">
-          {agent === "qoder" || agent === "antigravity" ? "Queued on the bus for the IDE agent" : "Runs immediately as a headless worker"}
+          Runs as a headless worker when its CLI is installed
         </span>
       </div>
     </form>
