@@ -118,8 +118,8 @@ stored in the repo) in `docs/QODER.md`, and record the Hermes and Nous notes abo
 | 2.3 Per-mission token usage | shipped (#331) |
 | 3.1 Model catalog | shipped (#332) |
 | 3.2 Deterministic `choose_model` | shipped (#333) |
-| 3.3 Mission start hook and persistence | shipped (this PR) |
-| 3.4 Per-model outcomes | planned |
+| 3.3 Mission start hook and persistence | shipped (#334) |
+| 3.4 Per-model outcomes | shipped (this PR) |
 | 3.5 Model UI | planned |
 | 4.1 Headless Qoder runner | planned |
 | 4.2 Ask support | planned |

@@ -858,6 +858,11 @@ pub fn review(id: &str, reviewer: &str, verdict: &str, note: &str) -> Result<Mis
         other => bail!("verdict must be approve or reject, got '{other}'"),
     }
     let judged = get(id)?.ok_or_else(|| anyhow::anyhow!("no mission '{id}'"))?;
+    // Each verdict settles against the Antigravity model the mission ran on, so later picks have a
+    // per-model record in kv model.score.<model>.
+    if let Err(e) = crate::model_pick::settle_score_in(&c, &judged, verdict == "approve") {
+        eprintln!("model score for {id} failed: {e:#}");
+    }
     // The review ends this attempt: approved work is delivered, rejected work is replaced by a
     // new attempt, so neither leaves its bus task open. A task already completed stays as is.
     if verdict == "approve" {
