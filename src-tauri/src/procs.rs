@@ -145,6 +145,16 @@ pub fn run_with_timeout_env(
     wait_with_timeout(cmd, tool, stdin_text, limit)
 }
 
+/// Run a prepared command with a wall-clock limit; the process tree is killed when the limit
+/// passes. Callers that already resolved an executable use this instead of `run_with_timeout`.
+pub fn run_command_with_timeout(
+    cmd: std::process::Command,
+    label: &str,
+    limit: std::time::Duration,
+) -> anyhow::Result<(Option<i32>, String, String)> {
+    wait_with_timeout(cmd, label, None, limit)
+}
+
 /// Run a shell command line (a done check the owner typed) with a time limit. On Windows the line
 /// reaches `cmd.exe` verbatim (`/D /S /C "<line>"`, cmd's own quote rule): passed as an ordinary
 /// argument, Rust escapes its inner quotes as `\"`, which cmd does not understand, so a command

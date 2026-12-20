@@ -8,6 +8,7 @@ pub mod agent_limits;
 pub mod agent_log;
 pub mod agent_packs;
 pub mod agents;
+pub mod antigravity_usage;
 pub mod artifact_check;
 pub mod artifact_customize;
 pub mod artifact_generate;
