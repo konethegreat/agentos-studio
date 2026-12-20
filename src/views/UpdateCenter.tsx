@@ -260,10 +260,16 @@ export function UpdateCenter() {
             Check now
           </Button>
         </div>
+        {u.checkError && (
+          <div className="flex items-center justify-between gap-3 rounded-lg bg-amber-500/[0.06] px-3 py-2 text-small text-amber-200 ring-1 ring-amber-500/25">
+            <span>{u.products.length > 0 ? "Check failed; showing the last known versions" : "The update check failed"}: {u.checkError}</span>
+            <Button size="sm" variant="ghost" disabled={u.checking} onClick={() => void u.check()}>Retry</Button>
+          </div>
+        )}
         {products.length === 0 && (
           <Card className="flex items-center gap-3 p-5 text-xs text-slate-400">
             {u.checking ? <Loader2 className="size-4 animate-spin" /> : <HelpCircle className="size-4" />}
-            {u.checking ? "Checking versions..." : "No check has run yet. Press Check now."}
+            {u.checking ? "Checking versions..." : u.checkError ? "No check has succeeded yet. Fix the error above, then press Check now." : "No check has run yet. Press Check now."}
           </Card>
         )}
         {products.map((p) => (
