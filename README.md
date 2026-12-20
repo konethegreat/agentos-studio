@@ -1088,7 +1088,9 @@ templates/CONSTITUTION.md Default constitution bundled into the binary
 ```bash
 npm run build                 # tsc + vite
 npm run check:dashes          # repository-wide em-dash / en-dash gate
-npm run test:guides           # contextual tip rules (node test runner)
+npm run test:guides           # contextual tip rules and explorer (node test runner)
+npm run test:chat             # chat turn helpers (node test runner)
+npm run test:attention        # attention badge helpers (node test runner)
 cd src-tauri
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
