@@ -368,6 +368,27 @@ fn canary_evidence(provider: &str, now: i64) -> Option<(i64, f64)> {
     best
 }
 
+/// A single call can hit a per-model or per-request rate limit while the subscription still has
+/// quota left. When the live quota reading shows headroom, a recent 429 is not an exhausted
+/// subscription, so the provider stays usable instead of claiming the limit was reached. Pure.
+pub fn reconcile_quota(h: &mut Health, headroom_pct: Option<f64>, now: i64) {
+    if h.state != "rate_limited" {
+        return;
+    }
+    let Some(pct) = headroom_pct else {
+        return;
+    };
+    if pct <= 10.0 {
+        return;
+    }
+    h.state = "ok".into();
+    h.detail = format!(
+        "Signed in. Quota still has {pct:.0}% left; the recent rate limit came from a single call, not an exhausted subscription."
+    );
+    h.fix = None;
+    h.since = Some(now);
+}
+
 /// Let a live answer stand in for an unknown sign-in state. Pure.
 pub fn apply_canary(h: &mut Health, evidence: Option<(i64, f64)>, now: i64) {
     if h.state != "not_set_up" || h.signed_in.is_some() {
@@ -462,6 +483,15 @@ pub fn check(now: i64) -> Report {
             let last = fails.iter().rev().find(|f| f.provider == k.id).cloned();
             let in_use = active.as_deref() == Some(k.id) || fallbacks.iter().any(|f| f == k.id);
             let mut h = judge(k, in_use, signed, enabled, last, now);
+            if h.state == "rate_limited"
+                && matches!(
+                    k.id,
+                    "antigravity-subscription-directsdk" | "antigravity-oauth"
+                )
+            {
+                let headroom = crate::antigravity_usage::cached(false).and_then(|q| q.headroom_pct);
+                reconcile_quota(&mut h, headroom, now);
+            }
             if signed.is_none() {
                 apply_canary(&mut h, canary_evidence(k.id, now), now);
             }
@@ -996,6 +1026,46 @@ mod tests {
             f[1].at + 3600,
         );
         assert_eq!(t.state, "ok");
+    }
+
+    #[test]
+    fn live_quota_headroom_overrides_a_rate_limit_claim() {
+        let now = 1_800_000_000;
+        let failure = Failure {
+            at: now - 120,
+            provider: "antigravity-subscription-directsdk".into(),
+            kind: "rate_limit".into(),
+            summary: "Antigravity model error: RESOURCE_EXHAUSTED (code 429)".into(),
+            resets: None,
+        };
+        let mut h = judge(
+            &KNOWN[1],
+            true,
+            Some(true),
+            Some(true),
+            Some(failure.clone()),
+            now,
+        );
+        assert_eq!(h.state, "rate_limited");
+        reconcile_quota(&mut h, Some(76.0), now);
+        assert_eq!(h.state, "ok");
+        assert!(h.detail.contains("76% left"));
+        assert!(h.fix.is_none());
+
+        let mut low = judge(
+            &KNOWN[1],
+            true,
+            Some(true),
+            Some(true),
+            Some(failure.clone()),
+            now,
+        );
+        reconcile_quota(&mut low, Some(8.0), now);
+        assert_eq!(low.state, "rate_limited");
+
+        let mut unknown = judge(&KNOWN[1], true, Some(true), Some(true), Some(failure), now);
+        reconcile_quota(&mut unknown, None, now);
+        assert_eq!(unknown.state, "rate_limited");
     }
 
     #[test]

@@ -17,7 +17,9 @@ minutes and says what broke and the one command that fixes it.
 
 Studio never reads a token. A failure older than six hours no longer counts, a usage limit
 counts until the reset it names (an hour when it names none), and a timeout counts for half an
-hour.
+hour. An Antigravity 429 is checked against the live `agy usage --json` reading before it is
+reported: when the subscription still shows more than 10% headroom, one failed call does not mark
+the provider rate limited.
 
 ## Where it shows
 
@@ -35,7 +37,7 @@ Each fix opens its own window, because sign-ins and pickers need a person:
 | Problem | Command |
 |---|---|
 | Claude signed out | `claude auth login` |
-| Antigravity signed out | `hermes auth add antigravity-oauth` |
+| Antigravity signed out | `hermes auth add antigravity-subscription-directsdk` |
 | Plugin off | `hermes plugins enable <plugin>` |
 | Sign-in errors or timeouts | `hermes auth refresh <provider>` |
 | Usage limit, or no fallback | `hermes fallback add` (pick a second provider that is signed in) |
