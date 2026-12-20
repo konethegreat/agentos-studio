@@ -44,6 +44,16 @@ export function Agents() {
   const [editing, setEditing] = useState<AgentCard | null>(null);
   const [draft, setDraft] = useState("");
   const [agy, setAgy] = useState<{ model: string; models: [string, string][] } | null>(null);
+  const [agyErr, setAgyErr] = useState<string | null>(null);
+  const loadAgy = () => {
+    void api
+      .agyModel()
+      .then(([model, models]) => {
+        setAgy({ model: model ?? "", models });
+        setAgyErr(null);
+      })
+      .catch((e) => setAgyErr(errorText(e)));
+  };
   const [quotaTick, setQuotaTick] = useState(0);
 
   async function load(refresh = false) {
@@ -60,10 +70,7 @@ export function Agents() {
   }
 
   useEffect(() => {
-    void api
-      .agyModel()
-      .then(([model, models]) => setAgy({ model: model ?? "", models }))
-      .catch(() => undefined);
+    loadAgy();
   }, []);
 
   async function saveAgyModel(model: string) {
@@ -204,6 +211,15 @@ export function Agents() {
                       </div>
                     );
                   })}
+                </div>
+              )}
+
+              {c.name === "antigravity" && agyErr && !agy && (
+                <div className="flex items-center justify-between gap-3 rounded-lg bg-amber-500/10 px-3 py-2 text-small text-amber-200 ring-1 ring-amber-500/25">
+                  <span>Antigravity model list could not be read: {agyErr}</span>
+                  <Button size="sm" variant="ghost" onClick={loadAgy}>
+                    Retry
+                  </Button>
                 </div>
               )}
 
