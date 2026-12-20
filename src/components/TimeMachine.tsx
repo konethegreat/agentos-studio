@@ -16,15 +16,26 @@ export function TimeMachinePanel() {
   const toast = useToast();
   const [s, setS] = useState<BenchStatus | null>(null);
   const [changes, setChanges] = useState<ModelChanges | null>(null);
+  const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState("");
 
   const load = useCallback(async () => {
     try {
-      const [b, c] = await Promise.all([api.benchStatus(), api.modelChanges().catch(() => null)]);
+      let changesErr: string | null = null;
+      const [b, c] = await Promise.all([
+        api.benchStatus(),
+        api.modelChanges().catch((e: unknown) => {
+          changesErr = `new model list: ${errorText(e)}`;
+          return null as ModelChanges | null;
+        }),
+      ]);
       setS(b);
       setChanges(c);
+      setErr(changesErr);
     } catch (e) {
-      toast("error", errorText(e));
+      const text = errorText(e);
+      setErr(text);
+      toast("error", text);
     }
   }, [toast]);
 
@@ -52,7 +63,7 @@ export function TimeMachinePanel() {
       <div className="flex items-center gap-2 border-b border-line px-4 py-2 text-small font-medium text-slate-400">
         <History className="size-3.5 text-sky-300" /> Time machine
         <span className="font-normal text-slate-500">
-          {s ? `${s.cases.length} benchmark missions, ${s.queue.length} queued, ${s.today} of ${s.per_day} today` : "reading"}
+          {s ? `${s.cases.length} benchmark missions, ${s.queue.length} queued, ${s.today} of ${s.per_day} today` : err ? "unavailable" : "reading"}
           {s?.running ? ", one replaying now" : ""}
         </span>
         <button type="button" className={`${btn} ml-auto`} onClick={() => void load()} aria-label="Refresh the time machine">
@@ -64,6 +75,14 @@ export function TimeMachinePanel() {
           Every approved mission is a benchmark. A new model on your Claude or Antigravity subscription is replayed on
           three of them, in a sandbox that never pushes, and scored on the tests and a second agent&apos;s review.
         </p>
+        {err && (
+          <div className="flex items-center justify-between gap-3 rounded-lg bg-amber-500/10 px-3 py-2 text-label text-amber-200 ring-1 ring-amber-500/25">
+            <span>{s ? `Time machine refresh failed: ${err}` : `The time machine could not be read: ${err}`}</span>
+            <button type="button" className={btn} onClick={() => void load()}>
+              Retry
+            </button>
+          </div>
+        )}
         {fresh.length > 0 && (
           <div className="space-y-1">
             <div className="text-label text-slate-400">New this week</div>
