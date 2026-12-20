@@ -143,14 +143,29 @@ export function ConstitutionStudio({ memoryTick }: { memoryTick: number }) {
 
 function MemoryPanel({ tick }: { tick: number }) {
   const toast = useToast();
-  const [notes, setNotes] = useState<NoteInfo[]>([]);
+  const [notes, setNotes] = useState<NoteInfo[] | null>(null);
+  const [notesErr, setNotesErr] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [open, setOpen] = useState<{ path: string; text: string } | null>(null);
 
+  const loadNotes = useCallback(() => {
+    api
+      .memoryNotes()
+      .then((n) => {
+        setNotes(n);
+        setNotesErr(null);
+      })
+      .catch((e) => {
+        const text = errorText(e);
+        setNotesErr(text);
+        toast("error", text);
+      });
+  }, [toast]);
+
   useEffect(() => {
-    api.memoryNotes().then(setNotes).catch((e) => toast("error", errorText(e)));
-  }, [tick, toast]);
+    loadNotes();
+  }, [tick, loadNotes]);
 
   async function search(q: string) {
     setQuery(q);
@@ -196,31 +211,44 @@ function MemoryPanel({ tick }: { tick: number }) {
         </div>
       ) : (
         <ul className="min-h-0 flex-1 divide-y divide-line overflow-y-auto">
-          {hits
-            ? hits.map((h) => (
-                <li key={h.path}>
-                  <button onClick={() => read(h.relative_path)} className="block w-full px-3 py-2.5 text-left hover:bg-white/[0.03]">
-                    <div className="truncate text-xs font-medium text-slate-200">{h.relative_path}</div>
-                    {h.matches.slice(0, 2).map((m) => (
-                      <div key={m.line} className="truncate text-label text-muted">
-                        L{m.line}: {m.snippet}
-                      </div>
-                    ))}
-                  </button>
-                </li>
-              ))
-            : notes.map((n) => (
-                <li key={n.relative_path}>
-                  <button onClick={() => read(n.relative_path)} className="flex w-full items-center gap-2 px-3 py-2.5 text-left hover:bg-white/[0.03]">
-                    <FileText className="size-3.5 shrink-0 text-slate-500" />
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-xs font-medium text-slate-200">{n.title}</div>
-                      <div className="text-label text-slate-500">{relativeTime(n.modified)}</div>
+          {hits ? (
+            hits.map((h) => (
+              <li key={h.path}>
+                <button onClick={() => read(h.relative_path)} className="block w-full px-3 py-2.5 text-left hover:bg-white/[0.03]">
+                  <div className="truncate text-xs font-medium text-slate-200">{h.relative_path}</div>
+                  {h.matches.slice(0, 2).map((m) => (
+                    <div key={m.line} className="truncate text-label text-muted">
+                      L{m.line}: {m.snippet}
                     </div>
-                    {n.relative_path.endsWith("DECISION_LOG.md") && <Save className="size-3.5 text-violet-300" />}
-                  </button>
-                </li>
-              ))}
+                  ))}
+                </button>
+              </li>
+            ))
+          ) : notesErr && !notes ? (
+            <li className="px-3 py-4 text-small text-amber-300">
+              Notes could not be read: {notesErr}
+              <button onClick={loadNotes} className="ml-2 text-amber-200 underline hover:text-amber-100">
+                Retry
+              </button>
+            </li>
+          ) : notes === null ? (
+            <li className="px-3 py-6 text-center text-xs text-slate-500">Reading memory notes...</li>
+          ) : notes.length === 0 ? (
+            <li className="px-3 py-6 text-center text-xs text-slate-500">No notes in 01_Projects or 03_Memory yet.</li>
+          ) : (
+            notes.map((n) => (
+              <li key={n.relative_path}>
+                <button onClick={() => read(n.relative_path)} className="flex w-full items-center gap-2 px-3 py-2.5 text-left hover:bg-white/[0.03]">
+                  <FileText className="size-3.5 shrink-0 text-slate-500" />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-xs font-medium text-slate-200">{n.title}</div>
+                    <div className="text-label text-slate-500">{relativeTime(n.modified)}</div>
+                  </div>
+                  {n.relative_path.endsWith("DECISION_LOG.md") && <Save className="size-3.5 text-violet-300" />}
+                </button>
+              </li>
+            ))
+          )}
           {hits && hits.length === 0 && <li className="px-3 py-6 text-center text-xs text-slate-500">No matches</li>}
         </ul>
       )}
