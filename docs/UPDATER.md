@@ -11,8 +11,12 @@ refuses an update whose signature does not match the public key compiled into th
 - GitHub secret `TAURI_SIGNING_PRIVATE_KEY`: set, so CI signs every release.
 - Endpoint: `https://github.com/konethegreat/agentos-studio/releases/latest/download/latest.json`,
   which `tauri-action` publishes from the tag.
-- The app checks on start; when a newer signed version exists, the status bar offers **Update to x.y.z**,
-  which downloads, verifies and installs.
+- Updates run through Studio's own updater (`src-tauri/src/updates.rs`): the app checks on start,
+  every three hours and when the window regains focus, and the Update Center shows the versions,
+  changelog and a manual install button. `latest.json` still supplies the newest version when the
+  GitHub API is rate limited. The `tauri-plugin-updater` registration and its `studio_update_check`
+  command were removed because nothing called them; `plugins.updater.pubkey` and `endpoints` in
+  `tauri.conf.json` remain as the config file's copy of the key and feed.
 
 ## Doing it by hand, from scratch
 

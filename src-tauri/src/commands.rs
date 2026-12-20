@@ -1146,15 +1146,6 @@ pub async fn dispatch_mission(
     blocking(move || crate::missions::start(&v, &id)).await
 }
 
-/// Ask the signed update channel whether a newer Studio exists.
-#[tauri::command]
-pub async fn studio_update_check(app: tauri::AppHandle) -> CmdResult<Option<String>> {
-    use tauri_plugin_updater::UpdaterExt;
-    let updater = app.updater().map_err(|e| e.to_string())?;
-    let found = updater.check().await.map_err(|e| e.to_string())?;
-    Ok(found.map(|u| u.version.clone()))
-}
-
 #[tauri::command]
 pub async fn session_usage(session_id: String) -> CmdResult<Option<crate::usage::SessionUsage>> {
     blocking(move || crate::usage::usage(&session_id)).await
