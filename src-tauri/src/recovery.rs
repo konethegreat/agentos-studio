@@ -538,7 +538,10 @@ mod tests {
 
             // A new outage with its own start gets its own single retry.
             crate::missions::cancel(&solo.id, "failed again").unwrap();
-            let since2 = store::now();
+            let since2 = crate::missions::get(&solo.id)
+                .unwrap()
+                .unwrap()
+                .updated_at;
             note_outage(&c, DEP_GITHUB, since2);
             let next = step_in(&v, &c, CALM, &SICK);
             assert_eq!(next.missions, vec![solo.id.clone()]);
