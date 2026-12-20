@@ -553,13 +553,17 @@ pub fn parse_hermes_check(text: &str) -> HermesVerdict {
         .map(|l| procs::clean_line(l).trim().to_string())
     {
         let lower = line.to_lowercase();
-        if lower.contains("update available") {
+        if lower.contains("update available") || lower.contains("selected release available") {
             return HermesVerdict::Available(
-                line.trim_start_matches(['\u{2192}', '\u{2713}', ' '])
+                line.trim_start_matches(['\u{2192}', '\u{2713}', '\u{2695}', ' '])
                     .to_string(),
             );
         }
-        if lower.contains("up to date") {
+        if lower.contains("up to date")
+            || lower.contains("no newer release")
+            || lower.contains("newer than the selected release")
+            || lower.contains("this build is newer than")
+        {
             return HermesVerdict::UpToDate;
         }
         if line.starts_with('\u{2717}') && failed.is_none() {
@@ -569,6 +573,14 @@ pub fn parse_hermes_check(text: &str) -> HermesVerdict {
     failed
         .map(HermesVerdict::Failed)
         .unwrap_or(HermesVerdict::Unknown)
+}
+
+/// The real version an `Available` Hermes verdict names. A channel release line carries
+/// `stable v1.0.9 (commit)`; a branch line only counts commits ("3 commits behind origin/main"),
+/// so the newest GitHub release decides when it is newer than the installed build. Nothing is
+/// invented when neither names a version.
+pub fn hermes_latest(detail: &str, newest: Option<&str>, current: &str) -> Option<String> {
+    version_token(detail).or_else(|| newest.filter(|n| newer(n, current)).map(str::to_string))
 }
 
 /// The `version` field of an npm registry `latest` reply. Pure.
@@ -643,11 +655,8 @@ pub fn check_hermes() -> ProductUpdate {
         }
         HermesVerdict::Available(detail) => {
             p.state = "available".into();
-            p.detail = detail;
-            p.latest = newest
-                .clone()
-                .filter(|n| newer(n, &cur))
-                .or_else(|| Some(format!("{cur}+")));
+            p.detail = detail.clone();
+            p.latest = hermes_latest(&detail, newest.as_deref(), &cur);
         }
         HermesVerdict::Failed(why) => {
             if let Some(n) = newest.clone().filter(|n| newer(n, &cur)) {
@@ -2153,6 +2162,23 @@ fn start_apply(app: AppHandle, product: &str) -> Result<(String, std::thread::Jo
 /// Studio (still ending in a restart click from Update Center), `off` returns to click-to-apply.
 pub const AUTO_APPLY: &str = "updates.auto_apply";
 
+/// `updates.last_auto`: JSON object keyed by product with the latest automatic update decision,
+/// one record per product, so an automatic update is never silent.
+pub const AUTO_LAST: &str = "updates.last_auto";
+
+/// One automatic update decision: what the policy chose for a product and what came of starting it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct AutoApplyRecord {
+    pub product: String,
+    pub policy: String,
+    pub action: String,
+    /// `started` when the update job was spawned, `refused` when it could not start.
+    pub state: String,
+    pub at: i64,
+    pub job: Option<String>,
+    pub detail: String,
+}
+
 pub fn auto_apply_policy() -> String {
     store::open()
         .ok()
@@ -2171,21 +2197,62 @@ pub fn set_auto_apply(policy: &str) -> Result<()> {
     store::kv_set(&c, AUTO_APPLY, &policy)
 }
 
-/// Start the updates the policy covers, one at a time so two tools never update together.
-/// Returns the products it started; the caller skips their notification because a CLI update
-/// never prompts.
-pub fn auto_apply(app: &AppHandle, report: &UpdateReport) -> Vec<String> {
-    let policy = auto_apply_policy();
+/// The products the policy applies without a click. Pure: `off` picks nothing, `cli` picks every
+/// alerting product that can update itself except Studio, `all` adds Studio.
+pub fn auto_plan(policy: &str, report: &UpdateReport) -> Vec<String> {
     if policy == "off" {
         return vec![];
     }
-    let due: Vec<String> = report
+    report
         .products
         .iter()
         .filter(|p| p.alert && p.can_update && p.state == "available")
         .filter(|p| p.product != "studio" || policy == "all")
         .map(|p| p.product.clone())
-        .collect();
+        .collect()
+}
+
+/// Store one automatic decision in kv `updates.last_auto` (merged by product) and mirror it as
+/// one exchange log row.
+pub fn record_auto_in(c: &rusqlite::Connection, record: &AutoApplyRecord) -> Result<()> {
+    let mut map: serde_json::Map<String, Value> = store::kv_get(c, AUTO_LAST)
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    map.insert(record.product.clone(), serde_json::to_value(record)?);
+    store::kv_set(c, AUTO_LAST, &Value::Object(map).to_string())?;
+    let detail = serde_json::to_string(record)?;
+    crate::agent_log::record_in(
+        c,
+        &crate::agent_log::NewEvent {
+            kind: "note",
+            from_agent: "studio",
+            summary: &format!(
+                "Automatic update {}: {} ({})",
+                record.state, record.product, record.policy
+            ),
+            detail: &detail,
+            ..Default::default()
+        },
+    )?;
+    Ok(())
+}
+
+fn record_auto(record: &AutoApplyRecord) {
+    if let Ok(c) = store::open() {
+        let _ = record_auto_in(&c, record);
+    }
+}
+
+/// Start the updates the policy covers, one at a time so two tools never update together.
+/// Returns the products it started; the caller skips their notification because a CLI update
+/// never prompts. Every start or refusal writes an `updates.last_auto` record and an exchange
+/// log row; the job itself emits `update-job` and `update-progress`.
+pub fn auto_apply(app: &AppHandle, report: &UpdateReport) -> Vec<String> {
+    let policy = auto_apply_policy();
+    let due = auto_plan(&policy, report);
     if due.is_empty() {
         return vec![];
     }
@@ -2193,16 +2260,33 @@ pub fn auto_apply(app: &AppHandle, report: &UpdateReport) -> Vec<String> {
     let plan = due.clone();
     std::thread::spawn(move || {
         for product in plan {
+            let at = store::now();
             match start_apply(app.clone(), &product) {
-                Ok((_, handle)) => {
+                Ok((job, handle)) => {
+                    record_auto(&AutoApplyRecord {
+                        product: product.clone(),
+                        policy: policy.clone(),
+                        action: "update.apply".into(),
+                        state: "started".into(),
+                        at,
+                        job: Some(job),
+                        detail: format!("Started automatically under the {policy} policy"),
+                    });
                     let _ = handle.join();
                 }
-                Err(e) => permissions::audit(
-                    "update.apply",
-                    &product,
-                    &format!("auto apply skipped: {e:#}"),
-                    "error",
-                ),
+                Err(e) => {
+                    let message = format!("auto apply skipped: {e:#}");
+                    record_auto(&AutoApplyRecord {
+                        product: product.clone(),
+                        policy: policy.clone(),
+                        action: "update.apply".into(),
+                        state: "refused".into(),
+                        at,
+                        job: None,
+                        detail: message.clone(),
+                    });
+                    permissions::audit("update.apply", &product, &message, "error");
+                }
             }
         }
     });
@@ -2497,6 +2581,146 @@ mod tests {
             HermesVerdict::Failed(d) if d.starts_with("Could not resolve")
         ));
         assert_eq!(parse_hermes_check(""), HermesVerdict::Unknown);
+        let selected = parse_hermes_check(
+            "\u{2192} Update channel: stable\n\u{2192} Selected release available: stable v1.1.0 (abcdef123456)\n  Run `hermes update` to install it.",
+        );
+        assert_eq!(
+            selected,
+            HermesVerdict::Available(
+                "Selected release available: stable v1.1.0 (abcdef123456)".into()
+            )
+        );
+        assert_eq!(
+            parse_hermes_check("\u{2713} No newer release: stable v1.0.8 (abcdef123456)."),
+            HermesVerdict::UpToDate
+        );
+        assert_eq!(
+            parse_hermes_check("\u{2192} This checkout is newer than the selected release: stable v1.0.8 (abcdef)."),
+            HermesVerdict::UpToDate
+        );
+        assert_eq!(
+            parse_hermes_check(
+                "\u{2192} This build is newer than the stable release abcdef: local changes."
+            ),
+            HermesVerdict::UpToDate
+        );
+    }
+
+    #[test]
+    fn hermes_latest_names_a_real_version() {
+        assert_eq!(
+            hermes_latest(
+                "Selected release available: stable v1.1.0 (abcdef123456)",
+                None,
+                "1.0.8"
+            ),
+            Some("1.1.0".into())
+        );
+        assert_eq!(
+            hermes_latest(
+                "Update available: 3 commits behind origin/main.",
+                Some("1.0.8"),
+                "1.0.8"
+            ),
+            None
+        );
+        assert_eq!(
+            hermes_latest(
+                "Update available: 3 commits behind origin/main.",
+                Some("1.0.9"),
+                "1.0.8"
+            ),
+            Some("1.0.9".into())
+        );
+        assert_eq!(
+            hermes_latest("Update available (behind origin/main).", None, "1.0.8"),
+            None
+        );
+    }
+
+    #[test]
+    fn auto_plan_follows_the_policy() {
+        let mut r = UpdateReport::default();
+        let mut hermes = base("hermes");
+        hermes.state = "available".into();
+        hermes.alert = true;
+        hermes.can_update = true;
+        let mut plugins = base("hermes-plugins");
+        plugins.state = "available".into();
+        plugins.alert = true;
+        plugins.can_update = true;
+        let mut studio = base("studio");
+        studio.state = "available".into();
+        studio.alert = true;
+        studio.can_update = true;
+        let mut skipped = base("claude-code");
+        skipped.state = "available".into();
+        skipped.alert = false;
+        skipped.can_update = true;
+        let mut locked = base("qoder");
+        locked.state = "available".into();
+        locked.alert = true;
+        locked.can_update = false;
+        r.products = vec![hermes, plugins, studio, skipped, locked];
+
+        assert_eq!(auto_plan("off", &r), Vec::<String>::new());
+        assert_eq!(
+            auto_plan("cli", &r),
+            vec!["hermes".to_string(), "hermes-plugins".to_string()]
+        );
+        assert_eq!(
+            auto_plan("all", &r),
+            vec![
+                "hermes".to_string(),
+                "hermes-plugins".to_string(),
+                "studio".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn auto_records_land_in_kv_and_exchange_log() {
+        let c = kv_memory();
+        c.execute_batch(
+            "CREATE TABLE agent_events (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL,
+             mission_id TEXT, kind TEXT NOT NULL, from_agent TEXT NOT NULL DEFAULT '',
+             to_agent TEXT NOT NULL DEFAULT '', summary TEXT NOT NULL DEFAULT '',
+             detail TEXT NOT NULL DEFAULT '', duration_ms INTEGER, cost_usd REAL)",
+        )
+        .unwrap();
+        for product in ["hermes", "hermes-plugins"] {
+            record_auto_in(
+                &c,
+                &AutoApplyRecord {
+                    product: product.into(),
+                    policy: "cli".into(),
+                    action: "update.apply".into(),
+                    state: "started".into(),
+                    at: 1700000000,
+                    job: Some(format!("job-{product}")),
+                    detail: "Started automatically under the cli policy".into(),
+                },
+            )
+            .unwrap();
+        }
+        let map: Value =
+            serde_json::from_str(&store::kv_get(&c, AUTO_LAST).unwrap().unwrap()).unwrap();
+        assert_eq!(map["hermes"]["state"], "started");
+        assert_eq!(map["hermes"]["job"], "job-hermes");
+        assert_eq!(map["hermes-plugins"]["policy"], "cli");
+        assert_eq!(map.as_object().unwrap().len(), 2);
+        let rows: Vec<(String, String, String)> = c
+            .prepare("SELECT kind, from_agent, summary FROM agent_events ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].0, "note");
+        assert_eq!(rows[0].1, "studio");
+        assert!(rows[0].2.contains("hermes"));
+        assert!(rows[1].2.contains("hermes-plugins"));
     }
 
     #[test]
