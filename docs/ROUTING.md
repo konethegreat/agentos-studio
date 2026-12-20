@@ -121,3 +121,9 @@ history, writes the chosen id to `missions.model` (so the task body line `Model:
 `agy --model`), and stores the choice with its source, reason, strength and evidence counts as JSON
 in kv `mission.model.<id>`. A model the owner picked explicitly always wins, other agents are left
 alone, and in unit tests the live hook is skipped.
+
+Every review verdict on an Antigravity mission updates the per-model scorecard in kv at
+`model.score.<model_id>` (`approvals`, `rejections`; approve raises `score()`, reject lowers it).
+When the mission history has fewer than 3 decided missions for a model in the role window, `choose`
+falls back to that scorecard as its measured evidence, so the record survives history trimming and
+the pick reason says the basis is across missions.

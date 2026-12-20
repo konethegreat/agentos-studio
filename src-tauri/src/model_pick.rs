@@ -91,8 +91,10 @@ fn decided_in_window(m: &Mission, agent: &str, role: &str, since: i64) -> bool {
 }
 
 /// Choose the best model from `models` for `agent`, `role` and `task`. `quota` skips families out
-/// of headroom; `history` supplies measured outcomes per model for the role; `now` bounds the
-/// window. Pure and deterministic. `None` when there is no catalog or every family is exhausted.
+/// of headroom; `history` supplies measured outcomes per model for the role and `scores` supplies
+/// the recorded per-model scorecard when the history has too few decided missions; `now` bounds
+/// the window. Pure and deterministic. `None` when there is no catalog or every family exhausted.
+#[allow(clippy::too_many_arguments)]
 pub fn choose(
     agent: &str,
     role: &str,
@@ -100,6 +102,7 @@ pub fn choose(
     models: &[ModelInfo],
     quota: Option<&Quota>,
     history: &[Mission],
+    scores: &[ModelScore],
     now: i64,
 ) -> Option<Choice> {
     if models.is_empty() {
@@ -127,7 +130,7 @@ pub fn choose(
     };
 
     let since = now - WINDOW_DAYS * 86_400;
-    let mut measured: Vec<(&ModelInfo, usize, usize, f64)> = Vec::new();
+    let mut measured: Vec<(&ModelInfo, usize, usize, f64, bool)> = Vec::new();
     for m in &open {
         let mut attempts = 0usize;
         let mut approvals = 0usize;
@@ -139,18 +142,36 @@ pub fn choose(
                 }
             }
         }
+        let mut from_scores = false;
+        if attempts < MIN_MODEL_EVIDENCE {
+            if let Some(s) = scores.iter().find(|s| s.model == m.id) {
+                let total = (s.approvals + s.rejections) as usize;
+                if total >= MIN_MODEL_EVIDENCE {
+                    attempts = total;
+                    approvals = s.approvals as usize;
+                    from_scores = true;
+                }
+            }
+        }
         if attempts >= MIN_MODEL_EVIDENCE {
             let score = crate::router::score(approvals, attempts, 0.0);
             if score >= MIN_MEASURED_SCORE {
-                measured.push((m, attempts, approvals, score));
+                measured.push((m, attempts, approvals, score, from_scores));
             }
         }
     }
-    if let Some((m, attempts, approvals, score)) = measured.into_iter().max_by(|a, b| {
-        a.3.total_cmp(&b.3)
-            .then_with(|| a.0.strength.cmp(&b.0.strength))
-            .then_with(|| a.0.id.cmp(&b.0.id))
-    }) {
+    if let Some((m, attempts, approvals, score, from_scores)) =
+        measured.into_iter().max_by(|a, b| {
+            a.3.total_cmp(&b.3)
+                .then_with(|| a.0.strength.cmp(&b.0.strength))
+                .then_with(|| a.0.id.cmp(&b.0.id))
+        })
+    {
+        let basis = if from_scores {
+            "across missions".to_string()
+        } else {
+            format!("for {role}")
+        };
         return Some(Choice {
             id: m.id.clone(),
             label: m.label.clone(),
@@ -158,7 +179,7 @@ pub fn choose(
             source: "measured".into(),
             attempts,
             approvals,
-            reason: format!("measured {approvals}/{attempts} approved for {role} (score {score:.0}): {}{skipped_note}", m.label),
+            reason: format!("measured {approvals}/{attempts} approved {basis} (score {score:.0}): {}{skipped_note}", m.label),
         });
     }
 
@@ -254,7 +275,10 @@ pub fn resolve_for_mission_in(
         return None;
     }
     let task = format!("{} {}", m.goal, m.acceptance);
-    let choice = choose(&m.agent, &m.role, &task, models, quota, history, now)?;
+    let scores = recorded_scores_in(c);
+    let choice = choose(
+        &m.agent, &m.role, &task, models, quota, history, &scores, now,
+    )?;
     if record_choice_in(c, &m.id, &choice, now).is_err() {
         return None;
     }
@@ -284,6 +308,66 @@ pub fn apply_live(m: &mut Mission) -> Option<Choice> {
     let history = crate::missions::list(500).ok()?;
     let c = store::open().ok()?;
     resolve_for_mission_in(&c, m, &models, quota.as_ref(), &history, store::now())
+}
+
+pub const SCORE_PREFIX: &str = "model.score.";
+
+/// Decided outcomes for one Antigravity model across missions, stored at kv `model.score.<model>`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ModelScore {
+    pub model: String,
+    pub approvals: u32,
+    pub rejections: u32,
+}
+
+impl ModelScore {
+    /// Approvals minus rejections: an approval moves the score up, a rejection moves it down.
+    pub fn score(&self) -> i64 {
+        i64::from(self.approvals) - i64::from(self.rejections)
+    }
+}
+
+pub fn score_key(model: &str) -> String {
+    format!("{SCORE_PREFIX}{}", model.trim())
+}
+
+pub fn recorded_score_in(c: &Connection, model: &str) -> Option<ModelScore> {
+    let raw = store::kv_get(c, &score_key(model)).ok().flatten()?;
+    serde_json::from_str(&raw).ok()
+}
+
+/// Every recorded per-model score, from the kv keys under `model.score.`.
+pub fn recorded_scores_in(c: &Connection) -> Vec<ModelScore> {
+    let Ok(mut st) = c.prepare("SELECT value FROM kv WHERE key LIKE 'model.score.%'") else {
+        return Vec::new();
+    };
+    let Ok(rows) = st.query_map([], |r| r.get::<_, String>(0)) else {
+        return Vec::new();
+    };
+    rows.filter_map(|r| r.ok())
+        .filter_map(|raw| serde_json::from_str(&raw).ok())
+        .collect()
+}
+
+/// Record a review verdict against the mission's Antigravity model at kv `model.score.<model>`.
+/// Missions without a model or run by another agent record nothing.
+pub fn settle_score_in(c: &Connection, m: &Mission, approved: bool) -> Result<Option<ModelScore>> {
+    let model = m.model.trim();
+    if model.is_empty() || !m.agent.trim().eq_ignore_ascii_case("antigravity") {
+        return Ok(None);
+    }
+    let mut s = recorded_score_in(c, model).unwrap_or(ModelScore {
+        model: model.to_string(),
+        approvals: 0,
+        rejections: 0,
+    });
+    if approved {
+        s.approvals += 1;
+    } else {
+        s.rejections += 1;
+    }
+    store::kv_set(c, &score_key(model), &serde_json::to_string(&s)?)?;
+    Ok(Some(s))
 }
 
 #[cfg(test)]
@@ -386,6 +470,7 @@ claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n";
             &models,
             None,
             &[],
+            &[],
             NOW,
         )
         .expect("a pick");
@@ -398,6 +483,7 @@ claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n";
             "plan the migration and design the architecture",
             &models,
             None,
+            &[],
             &[],
             NOW,
         )
@@ -420,6 +506,7 @@ claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n";
             &models,
             Some(&q),
             &[],
+            &[],
             NOW,
         )
         .expect("a pick");
@@ -436,6 +523,7 @@ claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n";
             &models,
             Some(&gemini_out),
             &[],
+            &[],
             NOW,
         )
         .expect("a pick");
@@ -448,10 +536,11 @@ claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n";
             &models,
             Some(&both_out),
             &[],
+            &[],
             NOW
         )
         .is_none());
-        assert!(choose("antigravity", "implementer", "x", &[], None, &[], NOW).is_none());
+        assert!(choose("antigravity", "implementer", "x", &[], None, &[], &[], NOW).is_none());
     }
 
     #[test]
@@ -469,6 +558,7 @@ claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n";
             &models,
             None,
             &history,
+            &[],
             NOW,
         )
         .expect("a pick");
@@ -493,6 +583,7 @@ claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n";
             &models,
             None,
             &two,
+            &[],
             NOW,
         )
         .expect("a pick");
@@ -510,6 +601,7 @@ claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n";
             &models,
             None,
             &rejected,
+            &[],
             NOW,
         )
         .expect("a pick");
@@ -543,6 +635,7 @@ claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n";
             &models,
             None,
             &history,
+            &[],
             NOW,
         )
         .expect("a pick");
@@ -647,5 +740,85 @@ claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n";
         assert!(resolve_for_mission_in(&c, &mut hermes, &models, None, &[], NOW).is_none());
         assert_eq!(hermes.model, "");
         assert!(recorded_choice_in(&c, "M-904").is_none());
+    }
+    #[test]
+    fn a_merged_mission_scores_and_a_rejected_one_scores_down() {
+        let c = crate::store::test_conn();
+        let merged = fake_mission("M-911", "antigravity", "gemini-4-neon-high");
+        let first = settle_score_in(&c, &merged, true).unwrap().expect("scored");
+        assert_eq!((first.approvals, first.rejections), (1, 0));
+        assert_eq!(first.score(), 1);
+        let rejected = fake_mission("M-912", "antigravity", "gemini-4-neon-high");
+        let second = settle_score_in(&c, &rejected, false)
+            .unwrap()
+            .expect("scored");
+        assert_eq!((second.approvals, second.rejections), (1, 1));
+        assert!(second.score() < first.score());
+        assert_eq!(
+            recorded_score_in(&c, "gemini-4-neon-high"),
+            Some(second.clone())
+        );
+        assert_eq!(
+            score_key("gemini-4-neon-high"),
+            "model.score.gemini-4-neon-high"
+        );
+
+        let hermes = fake_mission("M-913", "hermes", "claude-opus-5-5-high");
+        assert!(settle_score_in(&c, &hermes, true).unwrap().is_none());
+        let blank = fake_mission("M-914", "antigravity", "");
+        assert!(settle_score_in(&c, &blank, true).unwrap().is_none());
+        assert!(recorded_score_in(&c, "claude-opus-5-5-high").is_none());
+    }
+    #[test]
+    fn a_recorded_scorecard_counts_when_history_is_missing() {
+        let models = catalog(LIVE);
+        let card = |approvals, rejections| {
+            vec![ModelScore {
+                model: "gemini-4-carbon-high".into(),
+                approvals,
+                rejections,
+            }]
+        };
+        let c = choose(
+            "antigravity",
+            "implementer",
+            "add a feature",
+            &models,
+            None,
+            &[],
+            &card(3, 0),
+            NOW,
+        )
+        .expect("a pick");
+        assert_eq!(c.id, "gemini-4-carbon-high");
+        assert_eq!(c.source, "measured");
+        assert!(c.reason.contains("across missions"), "{}", c.reason);
+
+        let poor = choose(
+            "antigravity",
+            "implementer",
+            "add a feature",
+            &models,
+            None,
+            &[],
+            &card(0, 3),
+            NOW,
+        )
+        .expect("a pick");
+        assert_eq!(poor.id, "claude-opus-5-5-high");
+        assert_eq!(poor.source, "static");
+
+        let thin = choose(
+            "antigravity",
+            "implementer",
+            "add a feature",
+            &models,
+            None,
+            &[],
+            &card(2, 0),
+            NOW,
+        )
+        .expect("a pick");
+        assert_eq!(thin.source, "static");
     }
 }
