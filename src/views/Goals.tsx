@@ -363,13 +363,13 @@ export function Goals({ target = null }: { target?: RecordTarget | null }) {
           <div className="flex flex-wrap items-center gap-2">
             <Flag className={`size-4 ${orch.needs_you.length > 0 ? "text-amber-300" : "text-emerald-300"}`} />
             <h2 className="text-small font-semibold text-slate-100">Needs you</h2>
-            <span className="text-label text-slate-500">Only production data, credentials and money stop work for you.</span>
+            <span className="text-label text-slate-500">Decisions wait for you. The orchestrator only retries stuck work.</span>
             <span className="ml-auto text-label text-slate-600">{orch.auto_answered_today} answered by the orchestrator today</span>
           </div>
           {orch.needs_you.length === 0 ? (
             <p className="flex items-center gap-2 text-small text-emerald-300">
               <Flag className="size-3.5" />
-              Nothing needs you. The orchestrator answers everything else.
+              Nothing needs you. Decisions you do not answer take the safe answer at their deadline.
             </p>
           ) : (
             orch.needs_you.map((id) => {

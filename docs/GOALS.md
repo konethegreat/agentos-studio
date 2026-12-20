@@ -142,15 +142,17 @@ row shows its oldest open question, and a Decision set by a trusted Notion autho
 (answered by `notion`) through the same `escalation::answer` path. A goal proposed on that board by
 anyone else is created at Watch.
 
-Routine escalations do not wait for the owner. The orchestrator (`orchestrator.rs`, see the 2.6.0
-section of [ROADMAP.md](ROADMAP.md)) answers each one on its next pass with the escalation's own safe
-answer, recorded as answered by `orchestrator`, and writes a report row. A `stuck` escalation is
-answered `retry` instead of its safe answer while another headless executor is usable, and the
-mission moves to that executor with its retry and no-PR counters cleared; this is what stops a
-mission that keeps finishing without a pull request from being retried against the same agent.
-After two orchestrator answers the safe answer stands. Only an escalation marked
-destructive, or one whose question matches an owner pattern (credentials, payments, production data),
-is left for the owner, under **Needs you** in Goals and on the Today orchestrator card.
+Routine recoveries do not wait for the owner; decisions do. The orchestrator (`orchestrator.rs`,
+see the 2.6.0 section of [ROADMAP.md](ROADMAP.md)) answers only a `stuck` escalation, with `retry`
+while another headless executor is usable, and moves the mission to that executor with its retry
+and no-PR counters cleared; this is what stops a mission that keeps finishing without a pull
+request from being retried against the same agent. A non-production `destructive` question gets its
+safe answer. After two orchestrator answers the question is left open. Every `budget`, `merge`,
+`done_check`, `plan_failed` and `second_reject` escalation, and any question matching an owner
+pattern (credentials, payments, production data), is left for the owner under **Needs you** in Goals
+and on the Today orchestrator card until they answer or the deadline takes the safe answer.
+Escalations under a goal that is not running or verifying are skipped, paused missions are never
+restarted and a paused fleet answers nothing.
 
 The same pass also keeps repository chats from stacking up: at most once an hour it archives
 chats that worked in a repository and have been idle past the window (72 hours by default),

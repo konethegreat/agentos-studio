@@ -218,16 +218,22 @@ report stay under `%APPDATA%\agentos-studio\qa\<mission-id>\`.
   its goal (`failed`, reason in `review_note`) instead of leaving it in the queue. A mission whose
   start is refused three times in a row writes one `mission.start_failed` row to the report feed;
   later refusals stay silent and a start that works clears the count.
-- **The orchestrator runs after every tick.** `orchestrator::pass` answers routine escalations with
-  their safe answer (`by = orchestrator`), routes a queued mission whose goal names UI work to
+- **The orchestrator runs after every tick.** `orchestrator::pass` leaves decisions to the owner:
+  `budget`, `merge`, `done_check`, `plan_failed` and `second_reject` escalations stay open until the
+  owner answers or the deadline takes the safe answer, so the orchestrator never auto-stops a goal,
+  auto-skips a merge or fails a goal on its own. It answers only routine recoveries: a `stuck`
+  escalation is answered `retry` while another headless executor is usable, and the mission moves to
+  that executor with its retry and no-PR counters cleared, so work that keeps failing the same way
+  on one agent does not cycle on it; after two orchestrator answers the question is left open. A
+  non-production `destructive` question gets its safe answer; one whose question matches an owner
+  pattern (production, credentials, an API key, a secret, payments, billing, an invoice) is left for
+  the owner. Escalations under a goal that is not running or verifying are left alone, a paused
+  mission is never restarted, and a paused fleet answers nothing. `needs_you` lists the ids of every
+  open escalation so Goals and Today can show the exact question. The pass also routes a queued
+  mission whose goal names UI work to
   Antigravity and CLI, cron, vault, Notion or cross-repository work to Hermes (anything else stays
   with the quota-aware router), and unsticks a running mission that never got a task id: retry once,
-  then block with the reason. A `stuck` escalation is answered `retry` while another headless
-  executor is usable, and the mission moves to that executor with its retry and no-PR counters
-  cleared, so work that keeps failing the same way on one agent does not cycle on it; after two
-  orchestrator answers the safe answer stands. Only a `destructive` escalation whose question
-  matches an owner pattern (production, credentials, an API key, a secret, payments, billing, an
-  invoice) is left for the owner. Every step writes a report row, which is what the Reports view
+  then block with the reason. Every step writes a report row, which is what the Reports view
   reads. Once an hour the pass also runs the archive sweep (`auto_archive`), which archives
   repository chats idle past the configured window and keeps the newest few visible per repository,
   leaving pinned, hand-filed, running-mission and unfiled chats alone (docs/CHAT.md). The same pass
