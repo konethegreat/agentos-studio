@@ -541,7 +541,7 @@ export function Missions({ repos, target = null }: { repos: string[]; target?: R
               </select>
               <input
                 value={form.agent}
-                onChange={(e) => setForm({ ...form, agent: e.target.value })}
+                onChange={(e) => setForm({ ...form, agent: e.target.value, pack: "", model: "" })}
                 title="Agent that does the work, or auto: Studio picks by tools, measured success and quota headroom when it starts"
                 list="mission-agents"
                 className="h-8 w-32 rounded-lg bg-white/[0.03] px-2 text-xs text-slate-200 outline-none ring-1 ring-line"
