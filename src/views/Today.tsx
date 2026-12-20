@@ -258,7 +258,7 @@ export function Today({ target = null }: { target?: RecordTarget | null }) {
                       </Button>
                     </div>
                   ))}
-                  <p className="text-label text-slate-500">Only production data, credentials and money reach you. Answering is the one job left.</p>
+                  <p className="text-label text-slate-500">Budget, merge, review and policy decisions wait for you; routine retries and safe stops are automatic.</p>
                 </div>
               ) : (
                 <div className="flex items-center gap-2 text-small text-emerald-300">
