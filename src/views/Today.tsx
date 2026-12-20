@@ -83,21 +83,29 @@ export function Today({ target = null }: { target?: RecordTarget | null }) {
   const [doctor, setDoctor] = useState<FleetDoctorReport | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState(0);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [goalsErr, setGoalsErr] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     refreshSource();
+    const softErr: string[] = [];
+    const soft = <T,>(label: string, p: Promise<T>, fallback: T): Promise<T> =>
+      p.catch((err: unknown) => {
+        softErr.push(`${label}: ${errorText(err)}`);
+        return fallback;
+      });
     try {
       const [g, e, m, w, d, ds, sb, o, l, fd] = await Promise.all([
         api.goals(),
-        api.escalations(100).catch(() => [] as Escalation[]),
-        api.missions().catch(() => [] as Mission[]),
-        api.workers().catch(() => [] as WorkerInfo[]),
-        api.digestLatest().catch(() => null as string | null),
-        api.digestSettings().catch(() => null),
-        api.selfBuildStatus().catch(() => null),
-        studio.orchestrator.status().catch(() => null as OrchestratorStatus | null),
-        api.playbookLearned(24).catch(() => [] as Learned[]),
-        api.fleetDoctorStatus().catch(() => null as FleetDoctorReport | null),
+        soft("questions", api.escalations(100), [] as Escalation[]),
+        soft("missions", api.missions(), [] as Mission[]),
+        soft("workers", api.workers(), [] as WorkerInfo[]),
+        soft("digest", api.digestLatest(), null as string | null),
+        soft("digest settings", api.digestSettings(), null),
+        soft("weekly ship", api.selfBuildStatus(), null),
+        soft("orchestrator", studio.orchestrator.status(), null as OrchestratorStatus | null),
+        soft("learned lessons", api.playbookLearned(24), [] as Learned[]),
+        soft("fleet doctor", api.fleetDoctorStatus(), null as FleetDoctorReport | null),
       ]);
       setRows(g);
       setAsks(e);
@@ -110,8 +118,13 @@ export function Today({ target = null }: { target?: RecordTarget | null }) {
       setLearned(l);
       setDoctor(fd);
       setUpdatedAt(Date.now());
+      setGoalsErr(null);
+      setLoadErr(softErr.length ? softErr.join("; ") : null);
     } catch (e) {
-      toast("error", errorText(e));
+      const text = errorText(e);
+      setGoalsErr(text);
+      setLoadErr([text, ...softErr].join("; "));
+      toast("error", text);
       setRows((r) => r ?? []);
     }
   }, [toast, refreshSource]);
@@ -197,6 +210,15 @@ export function Today({ target = null }: { target?: RecordTarget | null }) {
         </div>
       </div>
 
+      {loadErr && (
+        <div className="mx-5 mt-4 flex items-center justify-between gap-3 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-small text-amber-200">
+          <span>Today could not be refreshed: {loadErr}</span>
+          <Button size="sm" variant="ghost" onClick={() => void load()}>
+            Retry
+          </Button>
+        </div>
+      )}
+
       {target && (
         <div ref={source.ref} tabIndex={-1} className="mx-5 mt-4 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4 text-small outline-none focus:ring-2 focus:ring-emerald-500/40">
           <div className="flex flex-wrap items-center gap-2"><span className="font-mono text-label text-slate-400">{target.id}</span><span className="text-label text-slate-500">Opened from a notification</span></div>
@@ -242,7 +264,9 @@ export function Today({ target = null }: { target?: RecordTarget | null }) {
             </div>
             <div className="space-y-3 px-4 py-3">
               {orch === null ? (
-                <div className="text-small text-slate-500">Reading the orchestrator state...</div>
+                <div className="text-small text-slate-500">
+                  {loadErr ? `The orchestrator status could not be read: ${loadErr}` : "Reading the orchestrator state..."}
+                </div>
               ) : !orch.enabled ? (
                 <div className="text-small text-amber-300">
                   The orchestrator is off. Missions still run when you start them, but nothing is routed, unstuck or auto-answered.
@@ -355,6 +379,8 @@ export function Today({ target = null }: { target?: RecordTarget | null }) {
             </div>
             {rows === null ? (
               <div className="px-4 py-3 text-small text-slate-500">Reading goals...</div>
+            ) : goalsErr && active.length === 0 ? (
+              <div className="px-4 py-3 text-small text-amber-300">Goals could not be read: {goalsErr}</div>
             ) : active.length === 0 ? (
               <div className="px-4 py-4">
                 <Empty
@@ -414,6 +440,8 @@ export function Today({ target = null }: { target?: RecordTarget | null }) {
             </div>
             {rows === null ? (
               <div className="px-4 py-3 text-small text-slate-500">Reading missions and workers...</div>
+            ) : loadErr && workers.length === 0 && running.length === 0 ? (
+              <div className="px-4 py-3 text-small text-amber-300">Missions and workers could not be read: {loadErr}</div>
             ) : workers.length === 0 && running.length === 0 ? (
               <div className="px-4 py-3 text-small text-slate-500">Nothing is running.</div>
             ) : (
