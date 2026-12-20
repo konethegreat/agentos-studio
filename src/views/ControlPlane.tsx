@@ -84,15 +84,29 @@ export function ControlPlane({ tab, onTab, onStatusChanged }: { tab: Tab; onTab:
 function Providers({ onStatusChanged }: { onStatusChanged: () => void }) {
   const toast = useToast();
   const [cfg, setCfg] = useState<ProviderConfig | null>(null);
+  const [err, setErr] = useState<string | null>(null);
   const load = useCallback(async () => {
     try {
       setCfg(await api.providerConfig());
+      setErr(null);
     } catch (e) {
+      setErr(errorText(e));
       toast("error", errorText(e));
     }
   }, [toast]);
   useEffect(() => { void load(); }, [load]);
-  if (!cfg) return <Loader2 className="mx-auto mt-10 size-5 animate-spin text-slate-500" />;
+  if (!cfg) {
+    return err ? (
+      <Card className="mx-auto mt-10 flex max-w-xl items-center justify-between gap-3 p-4 text-small text-amber-200">
+        <span>Provider settings could not be read: {err}</span>
+        <Button size="sm" onClick={() => void load()}>
+          Retry
+        </Button>
+      </Card>
+    ) : (
+      <Loader2 className="mx-auto mt-10 size-5 animate-spin text-slate-500" />
+    );
+  }
   return (
     <>
       <Card className="mb-4 flex items-center gap-4 px-5 py-4">
@@ -282,6 +296,7 @@ function outcomesText(o: AgentOutcome[]) {
 function McpHub({ onStatusChanged }: { onStatusChanged: () => void }) {
   const toast = useToast();
   const [servers, setServers] = useState<McpServer[] | null>(null);
+  const [serversErr, setServersErr] = useState<string | null>(null);
   const [probes, setProbes] = useState<Record<string, ProbeResult | "running">>({});
   const [inspect, setInspect] = useState<string | null>(null);
   const [catalogOpen, setCatalogOpen] = useState(false);
@@ -292,7 +307,9 @@ function McpHub({ onStatusChanged }: { onStatusChanged: () => void }) {
   const load = useCallback(async () => {
     try {
       setServers(await api.mcpServers());
+      setServersErr(null);
     } catch (e) {
+      setServersErr(errorText(e));
       toast("error", errorText(e));
     }
   }, [toast]);
@@ -357,7 +374,25 @@ function McpHub({ onStatusChanged }: { onStatusChanged: () => void }) {
           </Button>
         )}
       </div>
-      {!servers && <Loader2 className="mx-auto mt-10 size-5 animate-spin text-slate-500" />}
+      {serversErr && servers !== null && (
+        <Card className="mb-4 flex items-center justify-between gap-3 px-4 py-3 text-small text-amber-200">
+          <span>Refresh failed: {serversErr}. Showing the last loaded servers.</span>
+          <Button size="sm" variant="ghost" onClick={() => void load()}>
+            Retry
+          </Button>
+        </Card>
+      )}
+      {!servers &&
+        (serversErr ? (
+          <Card className="mx-auto mt-10 flex max-w-xl items-center justify-between gap-3 p-4 text-small text-amber-200">
+            <span>MCP servers could not be read: {serversErr}</span>
+            <Button size="sm" onClick={() => void load()}>
+              Retry
+            </Button>
+          </Card>
+        ) : (
+          <Loader2 className="mx-auto mt-10 size-5 animate-spin text-slate-500" />
+        ))}
       <div className="space-y-2">
         {servers?.map((s) => {
           const pr = probes[s.name];
@@ -548,15 +583,26 @@ function InspectDrawer({ name, result, onRetest, onClose }: { name: string; resu
 function CatalogModal({ installed, onClose, onInstalled }: { installed: Set<string>; onClose: () => void; onInstalled: () => void }) {
   const toast = useToast();
   const [catalog, setCatalog] = useState<CatalogEntry[] | null>(null);
+  const [catalogErr, setCatalogErr] = useState<string | null>(null);
   const [pick, setPick] = useState<CatalogEntry | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
   const [all, setAll] = useState(true);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<AgentOutcome[] | null>(null);
 
-  useEffect(() => {
-    api.mcpCatalog().then(setCatalog).catch((e) => toast("error", errorText(e)));
+  const loadCatalog = useCallback(async () => {
+    try {
+      setCatalog(await api.mcpCatalog());
+      setCatalogErr(null);
+    } catch (e) {
+      setCatalogErr(errorText(e));
+      toast("error", errorText(e));
+    }
   }, [toast]);
+
+  useEffect(() => {
+    void loadCatalog();
+  }, [loadCatalog]);
 
   function choose(c: CatalogEntry) {
     setPick(c);
@@ -573,7 +619,11 @@ function CatalogModal({ installed, onClose, onInstalled }: { installed: Set<stri
       onInstalled();
       if (r.every((x) => x.ok)) toast("ok", `${pick.name} installed`);
       if (pick.auth === "oauth" && r.some((x) => x.agent === "hermes" && x.ok)) {
-        toast("info", await api.mcpOauth(pick.id));
+        try {
+          toast("info", await api.mcpOauth(pick.id));
+        } catch (e) {
+          toast("error", `${pick.name} is installed, but sign-in did not finish: ${errorText(e)}`);
+        }
       }
     } catch (e) {
       toast("error", errorText(e));
@@ -609,7 +659,17 @@ function CatalogModal({ installed, onClose, onInstalled }: { installed: Set<stri
         ) : undefined
       }
     >
-      {!catalog && <Loader2 className="mx-auto size-5 animate-spin text-slate-500" />}
+      {!catalog &&
+        (catalogErr ? (
+          <div className="flex items-center justify-between gap-3 rounded-lg bg-amber-500/[0.06] px-3 py-2 text-small text-amber-200 ring-1 ring-amber-500/25">
+            <span>The catalog could not be read: {catalogErr}</span>
+            <Button size="sm" variant="ghost" onClick={() => void loadCatalog()}>
+              Retry
+            </Button>
+          </div>
+        ) : (
+          <Loader2 className="mx-auto size-5 animate-spin text-slate-500" />
+        ))}
       {catalog && !pick && (
         <div className="grid max-h-[60vh] grid-cols-1 gap-2 overflow-y-auto">
           {catalog.map((c) => (
