@@ -21,7 +21,9 @@ function progress(r: AutonomyRepo): { done: number; total: number } {
 export function Autonomy({ onOpenGoals }: { onOpenGoals?: () => void }) {
   const toast = useToast();
   const [repos, setRepos] = useState<AutonomyRepo[] | null>(null);
+  const [reposErr, setReposErr] = useState<string | null>(null);
   const [settings, setSettings] = useState<AutonomySettings | null>(null);
+  const [settingsErr, setSettingsErr] = useState<string | null>(null);
   const [busy, setBusy] = useState("");
   const [level, setLevel] = useState("full");
   const [filter, setFilter] = useState<"all" | "in" | "out">("all");
@@ -31,8 +33,16 @@ export function Autonomy({ onOpenGoals }: { onOpenGoals?: () => void }) {
     // Settings answer at once; the repository list walks the scan roots and takes seconds.
     try {
       setSettings(await api.autonomySettings());
-      setRepos(await api.autonomyStatus());
+      setSettingsErr(null);
     } catch (e) {
+      setSettingsErr(errorText(e));
+      toast("error", errorText(e));
+    }
+    try {
+      setRepos(await api.autonomyStatus());
+      setReposErr(null);
+    } catch (e) {
+      setReposErr(errorText(e));
       toast("error", errorText(e));
     }
   }, [toast]);
@@ -155,10 +165,35 @@ export function Autonomy({ onOpenGoals }: { onOpenGoals?: () => void }) {
         </label>
       </Card>
 
+      {settingsErr && (
+        <div className="flex items-center justify-between gap-3 rounded-lg bg-amber-500/[0.06] px-3 py-2 text-small text-amber-200 ring-1 ring-amber-500/25">
+          <span>Autonomy settings could not be read: {settingsErr}</span>
+          <Button size="sm" variant="ghost" onClick={() => void load()}>
+            Retry
+          </Button>
+        </div>
+      )}
       <ShadowCard />
 
+      {reposErr && repos !== null && (
+        <div className="flex items-center justify-between gap-3 rounded-lg bg-amber-500/[0.06] px-3 py-2 text-small text-amber-200 ring-1 ring-amber-500/25">
+          <span>Refresh failed: {reposErr}. Showing the last loaded repositories.</span>
+          <Button size="sm" variant="ghost" onClick={() => void load()}>
+            Retry
+          </Button>
+        </div>
+      )}
       {repos === null ? (
-        <div className="text-small text-muted">Reading the repositories...</div>
+        reposErr ? (
+          <Card className="flex items-center justify-between gap-3 p-4 text-small text-amber-200">
+            <span>Repositories could not be read: {reposErr}</span>
+            <Button size="sm" onClick={() => void load()}>
+              Retry
+            </Button>
+          </Card>
+        ) : (
+          <div className="text-small text-muted">Reading the repositories...</div>
+        )
       ) : shown.length === 0 ? (
         <Empty icon={<Bot className="size-5" />} title="No repositories here" hint="Studio lists every git repository under the scan roots in Settings, plus your Hermes projects." />
       ) : (
