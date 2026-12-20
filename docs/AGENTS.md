@@ -92,7 +92,8 @@ Every ask and every answer (or failure) is a row in the exchange log with the du
 Hermes answer adds its cost to the mission's spend.
 
 Verified by `tests/live/live_ask.rs`: Claude Code asks Hermes and Hermes asks Claude Code in the sandbox
-repository, and the Hermes sessions the asks created are deleted afterwards.
+repository, and the Hermes sessions the asks created are deleted afterwards. Machine setup and
+sign-in for Qoder are in [QODER.md](QODER.md).
 
 ## Council for design decisions
 
