@@ -17,11 +17,16 @@ interface UpdatesApi {
   clear: (p: Product) => Promise<void>;
   rollback: (b: BackupManifest) => Promise<void>;
   backups: BackupManifest[];
+  backupsError: string | null;
+  reloadBackups: () => void;
   jobs: UpdateJob[];
+  jobsError: string | null;
   log: UpdateProgress[];
   busy: Product | null;
   alerts: ProductUpdate[];
   policy: UpdatePolicy | null;
+  policyError: string | null;
+  reloadPolicy: () => void;
   setPolicy: (p: UpdatePolicy) => Promise<void>;
 }
 
@@ -41,15 +46,36 @@ export function UpdatesProvider({ children }: { children: ReactNode }) {
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
   const [backups, setBackups] = useState<BackupManifest[]>([]);
+  const [backupsError, setBackupsError] = useState<string | null>(null);
   const [jobs, setJobs] = useState<UpdateJob[]>([]);
+  const [jobsError, setJobsError] = useState<string | null>(null);
   const [log, setLog] = useState<UpdateProgress[]>([]);
   const [busy, setBusy] = useState<Product | null>(null);
   const [policy, setPolicyState] = useState<UpdatePolicy | null>(null);
+  const [policyError, setPolicyError] = useState<string | null>(null);
   const lastCheck = useRef(0);
   const checkingRef = useRef(false);
   const checkRef = useRef<() => Promise<void>>(async () => undefined);
 
-  const loadBackups = useCallback(() => void studio.updates.backups().then(setBackups).catch(() => undefined), []);
+  const loadBackups = useCallback(() => {
+    studio.updates
+      .backups()
+      .then((list) => {
+        setBackups(list);
+        setBackupsError(null);
+      })
+      .catch((e) => setBackupsError(errorText(e)));
+  }, []);
+
+  const loadPolicy = useCallback(() => {
+    studio.updates
+      .policy()
+      .then((p) => {
+        setPolicyState(p);
+        setPolicyError(null);
+      })
+      .catch((e) => setPolicyError(errorText(e)));
+  }, []);
 
   const check = useCallback(async () => {
     checkingRef.current = true;
@@ -88,6 +114,7 @@ export function UpdatesProvider({ children }: { children: ReactNode }) {
       .jobs()
       .then((list) => {
         setJobs(list);
+        setJobsError(null);
         const running = list.find((j) => j.state === "running");
         if (running) {
           setBusy(running.product);
@@ -102,7 +129,7 @@ export function UpdatesProvider({ children }: { children: ReactNode }) {
           );
         }
       })
-      .catch(() => undefined);
+      .catch((e) => setJobsError(errorText(e)));
     const un3 = studioEvents.updateJob((j) => {
       setJobs((list) => [j, ...list.filter((x) => x.id !== j.id)]);
     });
@@ -119,7 +146,7 @@ export function UpdatesProvider({ children }: { children: ReactNode }) {
         void check();
       }
     });
-    void studio.updates.policy().then(setPolicyState).catch(() => undefined);
+    loadPolicy();
     // A window that has been in the background hears about a release soon after it is looked at,
     // but a focus cannot spend the anonymous GitHub quota more than once every 10 minutes.
     const focus = () => {
@@ -133,7 +160,7 @@ export function UpdatesProvider({ children }: { children: ReactNode }) {
       void un2.then((f) => f());
       void un3.then((f) => f());
     };
-  }, [check, loadBackups, toast]);
+  }, [check, loadBackups, loadPolicy, toast]);
 
   const apply = useCallback(
     async (p: Product) => {
@@ -154,6 +181,7 @@ export function UpdatesProvider({ children }: { children: ReactNode }) {
       try {
         await studio.updates.setPolicy(p);
         setPolicyState(p);
+        setPolicyError(null);
         toast("ok", p === "off" ? "Updates wait for your click." : p === "all" ? "Everything updates itself at the check." : "The CLI tools update themselves at the check; Studio waits for your click.");
       } catch (e) {
         toast("error", errorText(e));
@@ -218,7 +246,7 @@ export function UpdatesProvider({ children }: { children: ReactNode }) {
   const alerts = useMemo(() => products.filter((p) => p.alert), [products]);
 
   return (
-    <Ctx.Provider value={{ products, checkedAt, checking, checkError, check, apply, skip, snooze, clear, rollback, backups, jobs, log, busy, alerts, policy, setPolicy }}>{children}</Ctx.Provider>
+    <Ctx.Provider value={{ products, checkedAt, checking, checkError, check, apply, skip, snooze, clear, rollback, backups, backupsError, reloadBackups: loadBackups, jobs, jobsError, log, busy, alerts, policy, policyError, reloadPolicy: loadPolicy, setPolicy }}>{children}</Ctx.Provider>
   );
 }
 

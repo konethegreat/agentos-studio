@@ -249,6 +249,14 @@ export function UpdateCenter() {
                 <option value="all">Everything updates itself; Studio installs and restarts on its own</option>
                 <option value="off">Nothing auto-applies; every product waits for a click</option>
               </select>
+              {u.policyError && (
+                <span className="flex items-center gap-1.5 text-label text-amber-300">
+                  Update policy could not be read: {u.policyError}
+                  <button onClick={u.reloadPolicy} className="text-amber-200 underline hover:text-amber-100">
+                    Retry
+                  </button>
+                </span>
+              )}
               {u.checkedAt && (
                 <span className="text-label text-slate-600">
                   as of {new Date(u.checkedAt * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}
@@ -297,6 +305,11 @@ export function UpdateCenter() {
           </Card>
         )}
 
+        {u.jobsError && (
+          <div className="rounded-lg bg-amber-500/[0.06] px-3 py-2 text-small text-amber-200 ring-1 ring-amber-500/25">
+            Recent update jobs could not be read: {u.jobsError}
+          </div>
+        )}
         {u.jobs.length > 0 && (
           <Card className="p-0">
             <div className="border-b border-line px-4 py-2 text-xs font-medium text-slate-200">Recent jobs</div>
@@ -313,7 +326,30 @@ export function UpdateCenter() {
             <h2 className="text-sm font-semibold text-slate-100">Backups and rollback</h2>
             <p className="text-label text-slate-500">Made automatically before every update. Rolling back asks for approval first.</p>
           </div>
-          {u.backups.length === 0 ? <div className="px-4 py-6 text-center text-xs text-slate-600">No backups yet. One is made the first time you update.</div> : u.backups.map((b) => <BackupRow key={`${b.product}/${b.id}`} b={b} />)}
+          {u.backupsError && u.backups.length === 0 ? (
+            <div className="flex items-center justify-between gap-3 px-4 py-4 text-small text-amber-200">
+              <span>Backups could not be read: {u.backupsError}</span>
+              <Button size="sm" variant="ghost" onClick={u.reloadBackups}>
+                Retry
+              </Button>
+            </div>
+          ) : u.backups.length === 0 ? (
+            <div className="px-4 py-6 text-center text-xs text-slate-600">No backups yet. One is made the first time you update.</div>
+          ) : (
+            <>
+              {u.backupsError && (
+                <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-2 text-small text-amber-200">
+                  <span>Refresh failed; showing the last loaded backups: {u.backupsError}</span>
+                  <button onClick={u.reloadBackups} className="shrink-0 text-amber-100 underline hover:text-amber-50">
+                    Retry
+                  </button>
+                </div>
+              )}
+              {u.backups.map((b) => (
+                <BackupRow key={`${b.product}/${b.id}`} b={b} />
+              ))}
+            </>
+          )}
         </Card>
       </div>
     </div>
