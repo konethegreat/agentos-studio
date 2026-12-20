@@ -60,17 +60,23 @@ function DigestControls() {
   const [saved, setSaved] = useState("");
   const [target, setTarget] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
 
-  useEffect(() => {
+  const load = useCallback(() => {
     api
       .digestSettings()
       .then((s) => {
         setTimes(s.times);
         setSaved(s.times);
         setTarget(s.notify_target);
+        setLoadErr(null);
       })
-      .catch(() => undefined);
+      .catch((e) => setLoadErr(errorText(e)));
   }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
 
   async function save() {
     if (times.trim() === saved) return;
@@ -97,8 +103,9 @@ function DigestControls() {
   }
 
   return (
-    <div className="flex items-center gap-1.5 text-label text-slate-400" title={target ? `Sent to ${target} through hermes send` : "No messaging target: the digest goes to the vault and Notion only"}>
-      Digest at
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-1.5 text-label text-slate-400" title={target ? `Sent to ${target} through hermes send` : "No messaging target: the digest goes to the vault and Notion only"}>
+        Digest at
       <input
         value={times}
         onChange={(e) => setTimes(e.target.value)}
@@ -109,6 +116,15 @@ function DigestControls() {
       <Button size="sm" variant="ghost" busy={busy} onClick={() => void sendNow()}>
         Send now
       </Button>
+      </div>
+      {loadErr && (
+        <div className="flex items-center gap-2 text-label text-amber-300">
+          Digest settings could not be read: {loadErr}
+          <button onClick={load} className="text-amber-200 underline hover:text-amber-100">
+            Retry
+          </button>
+        </div>
+      )}
     </div>
   );
 }
