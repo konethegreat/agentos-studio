@@ -39,6 +39,7 @@ function resetTime(rfc3339: string | null): string {
 export function Agents() {
   const toast = useToast();
   const [cards, setCards] = useState<AgentCard[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<AgentCard | null>(null);
   const [draft, setDraft] = useState("");
@@ -49,7 +50,9 @@ export function Agents() {
     setBusy(true);
     try {
       setCards(await api.agentCards(refresh));
+      setErr(null);
     } catch (e) {
+      setErr(errorText(e));
       toast("error", errorText(e));
     } finally {
       setBusy(false);
@@ -118,8 +121,26 @@ export function Agents() {
 
       <QuotaGridCard tick={quotaTick} />
 
+      {err && cards !== null && (
+        <div className="flex items-center justify-between gap-3 rounded-lg bg-amber-500/[0.06] px-3 py-2 text-small text-amber-200 ring-1 ring-amber-500/25">
+          <span>Refresh failed: {err}. Showing the last loaded registry.</span>
+          <Button size="sm" variant="ghost" onClick={() => void load(true)}>
+            Retry
+          </Button>
+        </div>
+      )}
+
       {cards === null ? (
-        <p className="text-sm text-slate-500">Reading the registry...</p>
+        err ? (
+          <Card className="flex items-center justify-between gap-3 p-4 text-small text-amber-200">
+            <span>The agent registry could not be read: {err}</span>
+            <Button size="sm" onClick={() => void load()}>
+              Retry
+            </Button>
+          </Card>
+        ) : (
+          <p className="text-sm text-slate-500">Reading the registry...</p>
+        )
       ) : cards.length === 0 ? (
         <Empty icon={<Bot className="size-6" />} title="No agents" hint="Install Hermes or Claude Code in Setup." />
       ) : (
