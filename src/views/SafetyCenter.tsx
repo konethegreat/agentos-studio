@@ -47,9 +47,12 @@ export function SafetyCenter() {
   const [policies, setPolicies] = useState<PolicyView[]>([]);
   const [audit, setAudit] = useState<AuditEntry[]>([]);
   const [query, setQuery] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
   const [model, setModel] = useState<ToolPolicyModel | null>(null);
+  const [modelErr, setModelErr] = useState<string | null>(null);
   const [profile, setProfile] = useState<UnattendedProfile | null>(null);
+  const [profileErr, setProfileErr] = useState<string | null>(null);
   const [scope, setScope] = useState<ToolScope>({ kind: "global" });
 
   const load = useCallback(async () => {
@@ -58,7 +61,9 @@ export function SafetyCenter() {
       const [p, a] = await Promise.all([studio.safety.policies(), studio.safety.audit(400, query.trim() || null)]);
       setPolicies(p);
       setAudit(a);
+      setLoadErr(null);
     } catch (e) {
+      setLoadErr(errorText(e));
       toast("error", errorText(e));
     } finally {
       setLoading(false);
@@ -70,7 +75,11 @@ export function SafetyCenter() {
       const [m, p] = await Promise.all([api.toolPolicyModel(), api.unattendedProfile()]);
       setModel(m);
       setProfile(p);
+      setModelErr(null);
+      setProfileErr(null);
     } catch (e) {
+      setModelErr(errorText(e));
+      setProfileErr(errorText(e));
       toast("error", errorText(e));
     }
   }, [toast]);
@@ -179,7 +188,16 @@ export function SafetyCenter() {
             </p>
           </div>
           {!model ? (
-            <div className="px-4 py-3 text-xs text-slate-500">Reading the hub tool list...</div>
+            modelErr ? (
+              <div className="flex items-center justify-between gap-3 px-4 py-3 text-xs text-amber-200">
+                <span>The hub tool list could not be read: {modelErr}</span>
+                <Button size="sm" variant="ghost" onClick={() => void loadModel()}>
+                  Retry
+                </Button>
+              </div>
+            ) : (
+              <div className="px-4 py-3 text-xs text-slate-500">Reading the hub tool list...</div>
+            )
           ) : model.tools.length === 0 ? (
             <div className="px-4 py-3 text-xs text-slate-500">The hub reports no tools.</div>
           ) : (
@@ -229,7 +247,16 @@ export function SafetyCenter() {
             </p>
           </div>
           {!profile ? (
-            <div className="px-4 py-3 text-xs text-slate-500">Reading the profile...</div>
+            profileErr ? (
+              <div className="flex items-center justify-between gap-3 px-4 py-3 text-xs text-amber-200">
+                <span>The unattended profile could not be read: {profileErr}</span>
+                <Button size="sm" variant="ghost" onClick={() => void loadModel()}>
+                  Retry
+                </Button>
+              </div>
+            ) : (
+              <div className="px-4 py-3 text-xs text-slate-500">Reading the profile...</div>
+            )
           ) : (
             <>
               {profile.guarantees.map((g) => {
@@ -268,6 +295,27 @@ export function SafetyCenter() {
           <div className="border-b border-line px-4 py-3">
             <h2 className="text-sm font-semibold text-slate-100">Permission policies</h2>
           </div>
+          {policies.length === 0 &&
+            (loading ? (
+              <div className="px-4 py-3 text-xs text-slate-500">Reading the policies...</div>
+            ) : loadErr ? (
+              <div className="flex items-center justify-between gap-3 px-4 py-3 text-xs text-amber-200">
+                <span>Permission policies could not be read: {loadErr}</span>
+                <Button size="sm" variant="ghost" onClick={() => void load()}>
+                  Retry
+                </Button>
+              </div>
+            ) : (
+              <div className="px-4 py-3 text-xs text-slate-500">No permission policies reported.</div>
+            ))}
+          {loadErr && policies.length > 0 && (
+            <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-2 text-caption text-amber-200">
+              <span>Refresh failed: {loadErr}. Showing the last loaded policies.</span>
+              <Button size="sm" variant="ghost" onClick={() => void load()}>
+                Retry
+              </Button>
+            </div>
+          )}
           {groups.map((g) => (
             <div key={g}>
               <div className="bg-white/[0.02] px-4 py-1.5 text-caption font-semibold uppercase tracking-wider text-slate-500">{g}</div>
@@ -316,7 +364,20 @@ export function SafetyCenter() {
             </div>
           </div>
           {audit.length === 0 ? (
-            <div className="px-4 py-8 text-center text-xs text-slate-600">Nothing recorded yet.</div>
+            loading ? (
+              <div className="px-4 py-8 text-center text-xs text-slate-500">Reading the audit log...</div>
+            ) : loadErr ? (
+              <div className="flex flex-col items-center gap-2 px-4 py-8 text-center text-xs text-amber-200">
+                <span>The audit log could not be read: {loadErr}</span>
+                <Button size="sm" variant="ghost" onClick={() => void load()}>
+                  Retry
+                </Button>
+              </div>
+            ) : (
+              <div className="px-4 py-8 text-center text-xs text-slate-600">
+                {query.trim() ? "No audit entries match that filter." : "Nothing recorded yet."}
+              </div>
+            )
           ) : (
             <table className="w-full text-left text-small">
               <thead className="text-caption uppercase tracking-wider text-slate-500">
