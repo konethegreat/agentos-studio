@@ -50,6 +50,7 @@ export function Diagnostics({
   const [logQuery, setLogQuery] = useState("");
   const [loadingLog, setLoadingLog] = useState(false);
   const [repair, setRepair] = useState<EnvRepairReport | null>(null);
+  const [repairErr, setRepairErr] = useState<string | null>(null);
   const [repairing, setRepairing] = useState(false);
   const attention = attentionItems(stack, hermes);
 
@@ -80,11 +81,21 @@ export function Diagnostics({
     }
   }, [toast]);
 
+  const loadRepair = useCallback(() => {
+    api
+      .envRepairStatus()
+      .then((r) => {
+        setRepair(r);
+        setRepairErr(null);
+      })
+      .catch((e) => setRepairErr(errorText(e)));
+  }, []);
+
   useEffect(() => {
     void loadReport();
-    void api.envRepairStatus().then(setRepair).catch((e) => toast("error", errorText(e)));
+    void loadRepair();
     void loadLog("boot.log");
-  }, [loadLog, loadReport, toast]);
+  }, [loadLog, loadRepair, loadReport, toast]);
 
   useEffect(() => {
     let stop: (() => void) | undefined;
@@ -301,7 +312,9 @@ export function Diagnostics({
               <div className="mt-0.5 text-small text-slate-500">
                 {repair
                   ? `Checked ${new Date(repair.at * 1000).toLocaleString()}`
-                  : "Stale Hermes update leases and Antigravity plugin drift. Runs every five minutes."}
+                  : repairErr
+                    ? "Repair status unavailable"
+                    : "Stale Hermes update leases and Antigravity plugin drift. Runs every five minutes."}
               </div>
             </div>
             {repair && (
@@ -329,6 +342,13 @@ export function Diagnostics({
                   </div>
                 </div>
               ))}
+            </div>
+          ) : repairErr && !repair ? (
+            <div className="flex items-center justify-between gap-3 px-5 py-3 text-small text-amber-300">
+              <span>Repair status could not be read: {repairErr}</span>
+              <button onClick={loadRepair} className="shrink-0 text-amber-200 underline hover:text-amber-100">
+                Retry
+              </button>
             </div>
           ) : (
             <div className="px-5 py-3 text-small text-slate-500">
