@@ -121,7 +121,7 @@ export function Prompts() {
 
   const dirty = useMemo(() => {
     const saved = list.find((p) => p.id === draft.id);
-    return !saved || saved.body !== draft.body || saved.title !== draft.title || saved.target !== draft.target;
+    return !saved || saved.body !== draft.body || saved.title !== draft.title || saved.target !== draft.target || saved.project !== draft.project || saved.kind !== draft.kind;
   }, [list, draft]);
 
   async function run<T>(label: string, f: () => Promise<T>): Promise<T | undefined> {
@@ -225,7 +225,15 @@ export function Prompts() {
 
   async function remove() {
     if (!draft.id) return;
-    await run("delete", () => api.promptDelete(draft.id));
+    setBusy("delete");
+    try {
+      await api.promptDelete(draft.id);
+    } catch (e) {
+      toast("error", errorText(e));
+      return;
+    } finally {
+      setBusy("");
+    }
     startNew();
     await loadList();
   }
