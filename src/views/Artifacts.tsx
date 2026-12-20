@@ -1256,8 +1256,8 @@ export function Artifacts() {
                   className={inputClass}
                 />
               </Field>
-              <Button size="sm" type="submit" busy={savingDomain} disabled={!domainDraft.trim()}>
-                Save domain
+              <Button size="sm" type="submit" busy={savingDomain} disabled={!domainDraft.trim() && !site?.cname}>
+                {!domainDraft.trim() && site?.cname ? "Clear domain" : "Save domain"}
               </Button>
             </form>
           </div>
