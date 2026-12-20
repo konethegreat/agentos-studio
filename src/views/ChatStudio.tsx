@@ -379,9 +379,10 @@ export function ChatStudio({
     textarea.current?.focus();
   }
 
-  async function send(text: string) {
+  async function send(text: string, overrideBackend?: Backend) {
     const prompt = text.trim();
     if (!prompt || streaming) return;
+    const active = overrideBackend ?? backend;
     if (prompt.startsWith("/")) {
       const [cmd, ...rest] = prompt.split(/\s+/);
       if (SLASH.some((s) => s.cmd === cmd)) {
@@ -393,7 +394,7 @@ export function ChatStudio({
     setDraft("");
     // Files attached to this chat and its folders are listed for the agent, and shown here.
     let full = prompt;
-    if (backend === "hermes") {
+    if (active === "hermes") {
       try {
         const folderId = chats.find((c) => c.id === current)?.folder_id ?? pendingFolder.current?.id ?? null;
         const files = await studio.org.contextFiles(current, folderId);
@@ -405,7 +406,7 @@ export function ChatStudio({
         // attachments are optional context
       }
     }
-    const planning = backend === "hermes" && planFirst && !forceRun.current && !prompt.startsWith("/");
+    const planning = active === "hermes" && planFirst && !forceRun.current && !prompt.startsWith("/");
     forceRun.current = false;
     if (planning) {
       full = await studio.plans.prompt(full, cwd);
@@ -416,10 +417,10 @@ export function ChatStudio({
     streamingRef.current = true;
     runRef.current = null;
     setStreaming(true);
-    setStatusLine(planning ? "Planning (read-only)" : backend === "hermes" ? "Starting Hermes" : "Starting Claude Code");
+    setStatusLine(planning ? "Planning (read-only)" : active === "hermes" ? "Starting Hermes" : "Starting Claude Code");
     try {
       const turn = items.filter((i) => i.kind === "user").length + 1;
-      const started = await api.sendChat(backend === "hermes" ? current : claudeSession, full, cwd, backend, null, skills, turn);
+      const started = await api.sendChat(active === "hermes" ? current : claudeSession, full, cwd, active, null, skills, turn);
       runRef.current = started.run_id;
     } catch (e) {
       streamingRef.current = false;
@@ -444,13 +445,14 @@ export function ChatStudio({
         );
         setItems((prev) => [...prev, { kind: "assistant", id: newId("a"), text: `MCP check\n\n${lines.join("\n")}`, thinking: "", streaming: false }]);
       } else if (cmd === "/delegate-to-kanban") {
-        const goal = arg || draft;
+        const goal = arg;
         if (!goal.trim()) return note("error", "Type the task after /delegate-to-kanban, for example: /delegate-to-kanban Audit the auth flow");
         const r = await api.dispatch(goal, workingDir || null, "auto", true);
-        note("ok", `${r.task.id} queued on the Agent Bus for ${r.agent}. It is on the Missions board.`);
+        note("ok", `${r.task.id} queued on the Agent Bus for ${r.agent}.`);
       } else if (cmd === "/sync-notion") {
         setBackend("hermes");
-        await send(SYNC_NOTION_PROMPT);
+        backendRef.current = "hermes";
+        await send(SYNC_NOTION_PROMPT, "hermes");
       } else if (cmd === "/gh") {
         if (!arg.trim()) return note("info", "Type a GitHub CLI command after /gh, for example: /gh pr list, /gh run list, /gh issue view 12. The GitHub view has buttons for all of these.");
         await cli.run(`gh ${arg}`, cwd);
@@ -894,7 +896,10 @@ export function ChatStudio({
                   key={s.cmd}
                   title={s.hint}
                   disabled={streaming}
-                  onClick={() => void runSlash(s.cmd, s.cmd === "/delegate-to-kanban" ? draft : "").then(() => s.cmd === "/delegate-to-kanban" && setDraft(""))}
+                  onClick={() => {
+                    const goal = s.cmd === "/delegate-to-kanban" ? draft.trim().replace(/^\/delegate-to-kanban\b\s*/, "") : "";
+                    void runSlash(s.cmd, goal).then(() => s.cmd === "/delegate-to-kanban" && setDraft(""));
+                  }}
                   className="inline-flex h-6 items-center gap-1 rounded-full bg-white/[0.04] px-2.5 text-label text-slate-400 ring-1 ring-white/5 hover:bg-white/[0.08] hover:text-slate-100 disabled:opacity-40"
                 >
                   <s.icon className="size-3" />/{s.label}
