@@ -169,6 +169,11 @@ stopped. Only a budget, planner or done-check stop fails the goal, because reope
 failed goal. A queued mission whose goal is `failed` or `done` is stopped with its goal on the
 next tick instead of sitting in the queue where nothing can start it.
 
+A running goal never keeps an old pause reason. **Resume goal** clears any standing stranded
+reason, and the completion pass clears one left on a running or verifying goal before deciding
+again, so a goal whose pull requests still wait is paused again with a fresh reason and a goal
+whose pull requests have merged moves on to its done checks.
+
 ## Reopening failed work
 
 Failed missions stay failed until one of three paths reopens them.
