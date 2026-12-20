@@ -9,6 +9,7 @@ interface UpdatesApi {
   products: ProductUpdate[];
   checkedAt: number | null;
   checking: boolean;
+  checkError: string | null;
   check: () => Promise<void>;
   apply: (p: Product) => Promise<void>;
   skip: (p: ProductUpdate) => Promise<void>;
@@ -38,6 +39,7 @@ export function UpdatesProvider({ children }: { children: ReactNode }) {
   const [products, setProducts] = useState<ProductUpdate[]>([]);
   const [checkedAt, setCheckedAt] = useState<number | null>(null);
   const [checking, setChecking] = useState(false);
+  const [checkError, setCheckError] = useState<string | null>(null);
   const [backups, setBackups] = useState<BackupManifest[]>([]);
   const [jobs, setJobs] = useState<UpdateJob[]>([]);
   const [log, setLog] = useState<UpdateProgress[]>([]);
@@ -56,8 +58,10 @@ export function UpdatesProvider({ children }: { children: ReactNode }) {
       const r = await studio.updates.check();
       setProducts(r.products);
       setCheckedAt(r.checked_at);
+      setCheckError(null);
       lastCheck.current = Date.now();
     } catch (e) {
+      setCheckError(errorText(e));
       toast("error", `Update check failed: ${errorText(e)}`);
     } finally {
       checkingRef.current = false;
@@ -78,7 +82,7 @@ export function UpdatesProvider({ children }: { children: ReactNode }) {
           }
         }
       })
-      .catch(() => undefined);
+      .catch((e) => setCheckError(errorText(e)));
     loadBackups();
     void studio.updates
       .jobs()
@@ -214,7 +218,7 @@ export function UpdatesProvider({ children }: { children: ReactNode }) {
   const alerts = useMemo(() => products.filter((p) => p.alert), [products]);
 
   return (
-    <Ctx.Provider value={{ products, checkedAt, checking, check, apply, skip, snooze, clear, rollback, backups, jobs, log, busy, alerts, policy, setPolicy }}>{children}</Ctx.Provider>
+    <Ctx.Provider value={{ products, checkedAt, checking, checkError, check, apply, skip, snooze, clear, rollback, backups, jobs, log, busy, alerts, policy, setPolicy }}>{children}</Ctx.Provider>
   );
 }
 
