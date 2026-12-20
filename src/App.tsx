@@ -189,6 +189,7 @@ function Studio() {
   const [status, setStatus] = useState<StackStatus | null>(null);
   const [hermes, setHermes] = useState<HermesStatus | null>(null);
   const [board, setBoard] = useState<Board | null>(null);
+  const [boardError, setBoardError] = useState<string | null>(null);
   const [ciFailing, setCiFailing] = useState(0);
   const [reportUnread, setReportUnread] = useState(0);
   const [workers, setWorkers] = useState<WorkerInfo[]>([]);
@@ -316,7 +317,9 @@ function Studio() {
       const [b, w] = await Promise.all([api.board(), api.workers()]);
       setBoard(b);
       setWorkers(w);
+      setBoardError(null);
     } catch (e) {
+      setBoardError(errorText(e));
       toast("error", errorText(e));
     }
   }, [toast]);
@@ -565,7 +568,7 @@ function Studio() {
                   }}
                 />
                 <div className="min-h-0 flex-1">
-                  <MissionControl board={board} workers={workers} onOpen={setDrawer} />
+                  <MissionControl board={board} workers={workers} error={boardError} onRetry={() => void loadBoard()} onOpen={setDrawer} />
                 </div>
               </div>
             )}
