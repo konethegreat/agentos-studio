@@ -5,9 +5,9 @@ import type { FleetPause, HermesStatus, Notice, OfflineStatus, StackStatus } fro
 import { useCli } from "./CliDrawer";
 import { NoticeBell } from "./NoticeBell";
 import { useUpdates } from "./Updates";
-import { api, events } from "../lib/api";
+import { api, errorText, events } from "../lib/api";
 import { attentionItems } from "../lib/attention";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 function Chip({ children, title, onClick, tone = "" }: { children: ReactNode; title?: string; onClick?: () => void; tone?: string }) {
   return (
@@ -56,12 +56,21 @@ function PauseButton() {
   const [s, setS] = useState<FleetPause | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const load = useCallback(() => {
+    void api
+      .fleetPauseState()
+      .then((v) => {
+        setS(v);
+        setLoadErr(null);
+      })
+      .catch((e) => setLoadErr(errorText(e)));
+  }, []);
   useEffect(() => {
-    const load = () => void api.fleetPauseState().then(setS).catch(() => undefined);
     load();
     const t = window.setInterval(load, 30_000);
     return () => window.clearInterval(t);
-  }, []);
+  }, [load]);
   async function flip() {
     setBusy(true);
     setError(null);
@@ -69,10 +78,22 @@ function PauseButton() {
       setS(s?.paused ? await api.fleetResume() : await api.fleetPause(""));
     } catch (e) {
       setError(String(e));
-      void api.fleetPauseState().then(setS).catch(() => undefined);
+      load();
     } finally {
       setBusy(false);
     }
+  }
+  if (!s && loadErr) {
+    return (
+      <button
+        onClick={load}
+        title={`Pause state could not be read: ${loadErr}. Click to retry.`}
+        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-amber-500/15 px-2.5 text-xs font-semibold text-amber-200 ring-1 ring-amber-500/40 hover:bg-amber-500/20"
+      >
+        <TriangleAlert className="size-3.5" />
+        Pause state unknown
+      </button>
+    );
   }
   if (!s) return null;
   const since = s.since ? new Date(s.since * 1000).toLocaleString() : "";
