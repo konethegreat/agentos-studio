@@ -156,7 +156,10 @@ and on the Today orchestrator card until they answer or the deadline takes the s
 Escalations under a goal that is not running or verifying are skipped, paused missions are never
 restarted and a paused fleet answers nothing. Every pass, including a disabled or paused one,
 records its time, counts and any error in kv `orchestrator.last_pass`; the Today orchestrator card
-shows when the last pass ran and prints a failed pass in amber.
+shows when the last pass ran and prints a failed pass in amber. The scheduler tick records its own
+summary in kv `automation.last_tick` (time, dispatched, moved to review, merged, stuck counts and
+any error); `orchestrator_status` carries it, and Today shows when the last tick ran and prints a
+failed tick in amber, so a background failure never stays invisible until Run now is pressed.
 
 The same pass also keeps repository chats from stacking up: at most once an hour it archives
 chats that worked in a repository and have been idle past the window (72 hours by default),

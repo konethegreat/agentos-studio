@@ -275,6 +275,9 @@ export function Today({ target = null }: { target?: RecordTarget | null }) {
               {orch?.last_pass?.error && (
                 <div className="text-small text-amber-300">Last orchestrator pass failed: {orch.last_pass.error}</div>
               )}
+              {orch?.last_tick?.error && (
+                <div className="text-small text-amber-300">Last scheduler tick failed: {orch.last_tick.error}</div>
+              )}
               {orch && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line pt-3 text-small text-slate-300">
                   <Archive className="size-3.5 text-slate-500" />
@@ -325,6 +328,11 @@ export function Today({ target = null }: { target?: RecordTarget | null }) {
                 {orch?.last_pass && (
                   <span title="The orchestrator pass runs once a minute while Studio is open">
                     Orchestrator pass {at(orch.last_pass.at)}
+                  </span>
+                )}
+                {orch?.last_tick && (
+                  <span title="The scheduler tick dispatches queued missions, reviews finished work and merges approved pull requests">
+                    Scheduler tick {at(orch.last_tick.at)}
                   </span>
                 )}
                 <span title="Digest slots run by the scheduler">Digest {digestTimes || "not set"}</span>

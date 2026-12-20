@@ -541,6 +541,44 @@ pub struct TickReport {
     pub error: Option<String>,
 }
 
+/// The summary of the last scheduler tick, written to kv so Today can show the loop is alive
+/// and surface a failure even when the tick ran in the background.
+pub const KV_LAST_TICK: &str = "automation.last_tick";
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Default)]
+pub struct LastTick {
+    pub at: i64,
+    pub dispatched: usize,
+    pub moved_to_review: usize,
+    pub merged: usize,
+    pub stuck: usize,
+    pub error: Option<String>,
+}
+
+fn record_tick(report: &TickReport) {
+    let last = LastTick {
+        at: store::now(),
+        dispatched: report.dispatched.len(),
+        moved_to_review: report.moved_to_review.len(),
+        merged: report.merged.len(),
+        stuck: report.stuck.len(),
+        error: report.error.clone(),
+    };
+    if let Ok(json) = serde_json::to_string(&last) {
+        if let Ok(c) = store::open() {
+            let _ = store::kv_set(&c, KV_LAST_TICK, &json);
+        }
+    }
+}
+
+/// The last recorded tick, or None before the first tick runs.
+pub fn last_tick() -> Option<LastTick> {
+    store::open()
+        .ok()
+        .and_then(|c| store::kv_get(&c, KV_LAST_TICK).ok().flatten())
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+}
+
 /// One scheduler pass. Safe to call often and safe to call when automations are off:
 /// with automations off it still advances running missions, it just starts nothing new.
 pub fn tick(v: &Vault) -> TickReport {
@@ -858,6 +896,7 @@ pub fn tick(v: &Vault) -> TickReport {
             }
         }
     }
+    record_tick(&report);
     report
 }
 
@@ -1065,7 +1104,10 @@ pub fn start_scheduler(vault_root: std::path::PathBuf) {
             }
             pass += 1;
             let v = Vault::new(&vault_root);
-            let _ = tick(&v);
+            let tick_report = tick(&v);
+            if let Some(err) = tick_report.error.as_deref() {
+                eprintln!("scheduler: tick error: {err}");
+            }
             let _ = crate::orchestrator::pass();
         }
     });
@@ -1074,6 +1116,31 @@ pub fn start_scheduler(vault_root: std::path::PathBuf) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tick_records_its_summary_and_error_for_today() {
+        let d = tempfile::tempdir().unwrap();
+        let _g = crate::store::test_env_lock();
+        crate::store::set_test_db(Some(d.path().join("studio.db")));
+        assert_eq!(last_tick(), None, "no tick has run yet");
+        let report = TickReport {
+            dispatched: vec!["M-1".into()],
+            moved_to_review: vec!["M-2".into()],
+            merged: vec!["M-3".into()],
+            stuck: vec!["M-4: quiet".into()],
+            error: Some("dispatch failed".into()),
+            ..Default::default()
+        };
+        record_tick(&report);
+        let last = last_tick().expect("the tick left a record");
+        assert!(last.at > 0);
+        assert_eq!(last.dispatched, 1);
+        assert_eq!(last.moved_to_review, 1);
+        assert_eq!(last.merged, 1);
+        assert_eq!(last.stuck, 1);
+        assert_eq!(last.error.as_deref(), Some("dispatch failed"));
+        crate::store::set_test_db(None);
+    }
 
     fn m(id: &str, repo: &str, status: &str) -> Mission {
         Mission {

@@ -103,6 +103,7 @@ pub struct Status {
     pub archive_keep_per_repo: usize,
     pub archived_today: i64,
     pub last_pass: Option<LastPass>,
+    pub last_tick: Option<crate::automation::LastTick>,
 }
 
 /// On unless the owner turned it off.
@@ -437,6 +438,7 @@ pub fn status() -> Status {
         archive_keep_per_repo: archive.keep_per_repo,
         archived_today: reports::count_kind_since("chat.archived", start).unwrap_or(0),
         last_pass: last_pass(),
+        last_tick: crate::automation::last_tick(),
     }
 }
 
