@@ -487,12 +487,29 @@ function MoaCard() {
 /** Models Hermes' catalog gained this week, and pinned models it no longer lists. */
 function CatalogChanges() {
   const [c, setC] = useState<{ new: { provider: string; model: string; first_seen: number }[]; gone: { provider: string; model: string; used_by: string[] }[] } | null>(null);
-  useEffect(() => {
-    void studio.models
+  const [err, setErr] = useState<string | null>(null);
+  const load = useCallback(() => {
+    studio.models
       .changes()
-      .then(setC)
-      .catch(() => undefined);
+      .then((v) => {
+        setC(v);
+        setErr(null);
+      })
+      .catch((e) => setErr(errorText(e)));
   }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
+  if (err) {
+    return (
+      <Card className="flex items-center justify-between gap-3 p-4 text-small text-amber-200">
+        <span>Catalog changes could not be read, so missing pinned models may go unnoticed: {err}</span>
+        <Button size="sm" variant="ghost" onClick={load}>
+          Retry
+        </Button>
+      </Card>
+    );
+  }
   if (!c || (c.new.length === 0 && c.gone.length === 0)) return null;
   const pinnedGone = c.gone.filter((g) => g.used_by.length > 0);
   return (
