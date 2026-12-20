@@ -506,7 +506,8 @@ pub struct UpdateComponent {
     pub pending: bool,
 }
 
-#[derive(Serialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
 pub struct ProductUpdate {
     pub product: String,
     pub label: String,
@@ -531,7 +532,8 @@ pub struct ProductUpdate {
     pub checked_at: i64,
 }
 
-#[derive(Serialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
 pub struct UpdateReport {
     pub products: Vec<ProductUpdate>,
     pub checked_at: i64,
@@ -1082,7 +1084,9 @@ fn decorate(c: &rusqlite::Connection, p: &mut ProductUpdate) {
         .flatten();
     p.skipped = skip.is_some() && skip == identity;
     p.snoozed_until = read_snooze(c, &p.product, identity.as_deref());
-    p.alert = p.state == "available" && !p.skipped && p.snoozed_until.is_none();
+    // A product that cannot update itself (a source build of Studio, for one) never raises
+    // a banner: its card carries the note on how to update instead.
+    p.alert = p.state == "available" && p.can_update && !p.skipped && p.snoozed_until.is_none();
 }
 
 /// A snooze value is `<until>|<version>`: the release the owner asked to be reminded about
@@ -1111,9 +1115,11 @@ fn read_snooze(c: &rusqlite::Connection, product: &str, latest: Option<&str>) ->
 }
 
 /// The version a product's last check reported. The snooze writer reads it back so the
-/// reminder remembers exactly which release the owner deferred.
+/// reminder remembers exactly which release the owner deferred. Reads the stored report
+/// object and the older bare-array shape.
 fn latest_in_report(json: &str, product: &str) -> Option<String> {
-    let list: Value = serde_json::from_str(json).ok()?;
+    let root: Value = serde_json::from_str(json).ok()?;
+    let list = root.get("products").unwrap_or(&root);
     list.as_array()?
         .iter()
         .find(|p| p.get("product").and_then(Value::as_str) == Some(product))
@@ -1122,6 +1128,22 @@ fn latest_in_report(json: &str, product: &str) -> Option<String> {
                 .iter()
                 .find_map(|k| p.get(*k).and_then(Value::as_str).map(str::to_string))
         })
+}
+
+/// The last saved check, so a reloaded window shows the products and when they were checked
+/// instead of an empty screen. Older stores hold only the product array without a report time.
+pub fn saved_report_in(c: &rusqlite::Connection) -> Option<UpdateReport> {
+    let raw = store::kv_get(c, "update.last_report").ok().flatten()?;
+    let v: Value = serde_json::from_str(&raw).ok()?;
+    if v.is_array() {
+        let products: Vec<ProductUpdate> = serde_json::from_value(v).ok()?;
+        let checked_at = products.iter().map(|p| p.checked_at).max().unwrap_or(0);
+        return Some(UpdateReport {
+            products,
+            checked_at,
+        });
+    }
+    serde_json::from_value(v).ok()
 }
 
 pub fn check_all() -> UpdateReport {
@@ -1133,7 +1155,7 @@ pub fn check_all() -> UpdateReport {
         std::thread::spawn(check_plugins),
         std::thread::spawn(check_studio),
     ];
-    let mut products: Vec<ProductUpdate> = handles
+    let products: Vec<ProductUpdate> = handles
         .into_iter()
         .zip(PRODUCTS)
         .map(|(h, name)| {
@@ -1144,18 +1166,19 @@ pub fn check_all() -> UpdateReport {
             })
         })
         .collect();
+    let mut report = UpdateReport {
+        products,
+        checked_at: store::now(),
+    };
     if let Ok(c) = store::open() {
-        for p in products.iter_mut() {
+        for p in report.products.iter_mut() {
             decorate(&c, p);
         }
-        if let Ok(json) = serde_json::to_string(&products) {
+        if let Ok(json) = serde_json::to_string(&report) {
             let _ = store::kv_set(&c, "update.last_report", &json);
         }
     }
-    UpdateReport {
-        products,
-        checked_at: store::now(),
-    }
+    report
 }
 
 /// Products that should raise an OS notification now (alerting and not yet notified for
@@ -2520,6 +2543,59 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_report_restores_products_and_time() {
+        let c = kv_memory();
+        let mut p = base("studio");
+        p.state = "available".into();
+        p.latest = Some("2.14.0".into());
+        p.checked_at = 1700000100;
+        let report = UpdateReport {
+            products: vec![p],
+            checked_at: 1700000100,
+        };
+        let saved = serde_json::to_string(&report).unwrap();
+        store::kv_set(&c, "update.last_report", &saved).unwrap();
+        let back = saved_report_in(&c).unwrap();
+        assert_eq!(back.checked_at, 1700000100);
+        assert_eq!(back.products[0].latest.as_deref(), Some("2.14.0"));
+        assert_eq!(
+            latest_in_report(&saved, "studio").as_deref(),
+            Some("2.14.0")
+        );
+
+        let legacy = serde_json::to_string(&report.products).unwrap();
+        store::kv_set(&c, "update.last_report", &legacy).unwrap();
+        let back = saved_report_in(&c).unwrap();
+        assert_eq!(back.checked_at, 1700000100);
+        assert_eq!(back.products[0].product, "studio");
+        assert_eq!(
+            latest_in_report(&legacy, "studio").as_deref(),
+            Some("2.14.0")
+        );
+
+        store::kv_set(&c, "update.last_report", "not json").unwrap();
+        assert!(saved_report_in(&c).is_none());
+    }
+
+    #[test]
+    fn a_product_that_cannot_update_itself_never_alerts() {
+        let c = kv_memory();
+        let mut source = base("studio");
+        source.state = "available".into();
+        source.latest = Some("2.14.0".into());
+        source.can_update = false;
+        decorate(&c, &mut source);
+        assert!(!source.alert);
+
+        let mut installed = base("studio");
+        installed.state = "available".into();
+        installed.latest = Some("2.14.0".into());
+        installed.can_update = true;
+        decorate(&c, &mut installed);
+        assert!(installed.alert);
+    }
+
+    #[test]
     fn a_snooze_only_silences_the_version_it_was_set_on() {
         let c = kv_memory();
         let until = store::now() + 3600;
@@ -2527,6 +2603,7 @@ mod tests {
 
         let mut p = base("studio");
         p.state = "available".into();
+        p.can_update = true;
         p.latest = Some("2.13.0".into());
         decorate(&c, &mut p);
         assert_eq!(p.snoozed_until, Some(until));
@@ -2547,6 +2624,7 @@ mod tests {
         let c = kv_memory();
         let mut p = base("studio");
         p.state = "available".into();
+        p.can_update = true;
         p.latest = Some("2.13.0".into());
 
         let expired = store::now() - 60;
@@ -2589,6 +2667,11 @@ mod tests {
         assert_eq!(latest_in_report(report, "hub"), None);
         assert_eq!(latest_in_report(report, "missing"), None);
         assert_eq!(latest_in_report("not json", "studio"), None);
+        let saved = r#"{"products":[{"product":"hermes-plugins","pending_key":"a@1>2"}],"checked_at":1700000000}"#;
+        assert_eq!(
+            latest_in_report(saved, "hermes-plugins").as_deref(),
+            Some("a@1>2")
+        );
     }
 
     #[test]

@@ -134,6 +134,7 @@ function ProductCard({ p }: { p: ProductUpdate }) {
 function BackupRow({ b }: { b: BackupManifest }) {
   const u = useUpdates();
   const cli = useCli();
+  const canRollback = ["hermes", "claude-code", "studio"].includes(b.product);
   return (
     <div className="flex items-start gap-3 border-b border-line px-4 py-3 last:border-0">
       <ArchiveRestore className="mt-0.5 size-4 shrink-0 text-slate-500" />
@@ -163,9 +164,11 @@ function BackupRow({ b }: { b: BackupManifest }) {
             Restore state
           </Button>
         )}
-        <Button size="sm" icon={<Undo2 className="size-3.5" />} disabled={u.busy !== null} onClick={() => void u.rollback(b)} title={`Roll back to ${b.from_version}`}>
-          Roll back
-        </Button>
+        {canRollback && (
+          <Button size="sm" icon={<Undo2 className="size-3.5" />} disabled={u.busy !== null} onClick={() => void u.rollback(b)} title={`Roll back to ${b.from_version}`}>
+            Roll back
+          </Button>
+        )}
       </div>
     </div>
   );
