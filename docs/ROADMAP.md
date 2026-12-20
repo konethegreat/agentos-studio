@@ -93,17 +93,19 @@ phase before it, so nothing is scheduled that cannot be built yet.
 - **Stuck policy.** `stuck` escalations are answered `retry` while another headless executor is
   usable; the mission moves to it with kv `mission.nopr.<id>` and the stuck retry counters cleared
   (`orchestrator::stuck_plan`, `stuck_target`, `reroute_stuck`). Two answers per mission (kv
-  `orchestrator.stuck.<id>`), then the safe answer stands. Before this, the orchestrator answered
-  with the safe answer, which stopped the mission and failed its goal, while earlier retry loops
-  repeated the same failing agent nine times.
+  `orchestrator.stuck.<id>`), then the question is left open for the owner or deadline. Before this,
+  the orchestrator answered with the safe answer, which stopped the mission and failed its goal,
+  while earlier retry loops repeated the same failing agent nine times.
 
 ## 2.6.0: the orchestrator, the reports feed and a fixed update path (shipped)
 
 - **Orchestrator.** `orchestrator::pass` runs after every scheduler tick (kv `orchestrator.enabled`,
-  default on). It answers routine escalations as `orchestrator`, routes queued missions to an agent
-  through the same `missions::set_agent` the router uses, and unsticks running missions with no task
-  id: retry once, then block with the reason. Only escalations flagged destructive or matching an
-  owner pattern go to `needs_you`. `orchestrator_status` serves the Today card.
+  default on). Since the orchestrator policy change it auto-answers only routine recoveries
+  (`stuck` retries and non-production `destructive` stops); decisions (`budget`, `merge`,
+  `done_check`, `plan_failed`, `second_reject`) wait for the owner or their deadline. It routes
+  queued missions to an agent through the same `missions::set_agent` the router uses, and unsticks
+  running missions with no task id: retry once, then block with the reason. `needs_you` holds the
+  ids of every open escalation. `orchestrator_status` serves the Today and Goals cards.
 - **Reports.** Schema 13 adds `reports`. Every mission start, route, review, merge, block and
   unstick, every escalation the orchestrator answered, autonomy passes, digests, fleet reports and
   applied updates are rows. Work > Reports is a read-only feed with kind and repository filters, a
