@@ -32,7 +32,9 @@ phase before it, so nothing is scheduled that cannot be built yet.
   `merge_retry_due` waits 5, 30, 120, 720 then 1440 minutes. A mission merged by hand is not
   delayed: the board's Merge button calls `review_agent::merge` directly. Live case: four
   approved pull requests with conflicts had produced about 4,500 failed `github.pr.merge` audit
-  rows since 2026-11-13, one every scheduler pass.
+  rows since 2026-11-13, one every scheduler pass. Since the merge gate change, a throttled probe
+  (`MERGE_PROBE_SECS`, 15 minutes) runs during the backoff to settle a pull request merged
+  elsewhere and to start conflict repair, and a finished fix mission buys one immediate retry.
 
 ## 2.6.4: every finished mission reaches GitHub (ready)
 
