@@ -20,18 +20,6 @@ const COST_LABEL: Record<string, string> = {
   local: "Local",
 };
 
-const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-function resetTime(rfc3339: string | null): string {
-  if (!rfc3339) return "";
-  const d = new Date(rfc3339);
-  if (Number.isNaN(d.getTime())) return rfc3339;
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  return `${DAYS[d.getDay()]} ${String(d.getDate()).padStart(2, "0")} ${MONTHS[d.getMonth()]} ${hh}:${mm}`;
-}
-
 /**
  * Fleet > Agents: the agent registry. Every card here is what the `agents` hub tool returns, so
  * an agent choosing who to hand work to sees exactly what the owner sees.
@@ -112,7 +100,7 @@ export function Agents() {
           }}
           disabled={busy}
         >
-          <RefreshCw className={`size-4 ${busy ? "animate-spin" : ""}`} /> Read quota again
+          <RefreshCw className={`size-4 ${busy ? "animate-spin" : ""}`} /> Refresh quota
         </Button>
       </div>
 
@@ -158,33 +146,6 @@ export function Agents() {
                   <div className="text-slate-200">{c.quota.summary}</div>
                 </div>
               </div>
-
-              {c.quota.windows.length > 0 && (
-                <div className="space-y-1">
-                  <div className="text-xs text-slate-500">Quota windows</div>
-                  {c.quota.windows.map((w) => {
-                    const left = Math.max(0, Math.min(100, 100 - w.used_percent));
-                    const reset = resetTime(w.resets_at);
-                    return (
-                      <div
-                        key={w.label}
-                        className="flex items-center gap-2 text-xs"
-                        title={`${left.toFixed(0)}% left in ${w.label}${reset ? `, resets ${reset}` : ""}`}
-                      >
-                        <span className="w-36 shrink-0 truncate text-slate-400">{w.label}</span>
-                        <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-700/60" aria-hidden="true">
-                          <span
-                            className={`block h-full ${left < 10 ? "bg-amber-400" : "bg-emerald-400"}`}
-                            style={{ width: `${Math.max(2, left)}%` }}
-                          />
-                        </span>
-                        <span className="w-14 shrink-0 text-right tabular-nums text-slate-200">{left.toFixed(0)}% left</span>
-                        <span className="w-36 shrink-0 truncate text-right text-slate-500">{reset ? `resets ${reset}` : ""}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
 
               {c.name === "antigravity" && agy && (
                 <label className="block text-xs">
