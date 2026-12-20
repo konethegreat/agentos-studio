@@ -31,6 +31,7 @@ export function Projects({
 }) {
   const toast = useToast();
   const [projects, setProjects] = useState<Project[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [sessions, setSessions] = useState<Record<string, ProjectSession[]>>({});
   const [busy, setBusy] = useState<string | null>(null);
@@ -40,10 +41,13 @@ export function Projects({
   const [showArchived, setShowArchived] = useState(false);
 
   const load = useCallback(async () => {
+    setLoadError(null);
     try {
       setProjects(await api.projects());
     } catch (e) {
-      toast("error", errorText(e));
+      const text = errorText(e);
+      setLoadError(text);
+      toast("error", text);
     }
   }, [toast]);
 
@@ -125,7 +129,7 @@ export function Projects({
         </div>
         <div className="flex gap-2">
           <Button variant={showArchived ? "secondary" : "ghost"} onClick={() => setShowArchived((v) => !v)} icon={<Archive className="size-4" />}>
-            {showArchived ? "Hiding nothing" : "Show archived"}
+            {showArchived ? "Hide archived" : "Show archived"}
           </Button>
           <Button onClick={() => void load()} icon={<RefreshCw className="size-4" />}>
             Refresh
@@ -137,12 +141,30 @@ export function Projects({
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8 pt-4">
-        {!projects && <Loader2 className="mx-auto mt-10 size-5 animate-spin text-slate-500" />}
+        {!projects && !loadError && <Loader2 className="mx-auto mt-10 size-5 animate-spin text-slate-500" />}
+        {!projects && loadError && (
+          <Card className="mx-auto mt-10 max-w-2xl p-5">
+            <div className="text-sm font-semibold text-slate-100">Projects could not be loaded</div>
+            <p className="mt-1 text-small text-slate-400">{loadError}</p>
+            <Button className="mt-3" size="sm" onClick={() => void load()} icon={<RefreshCw className="size-3.5" />}>
+              Retry
+            </Button>
+          </Card>
+        )}
+        {projects && loadError && (
+          <div className="mb-3 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-small text-amber-200">
+            Refresh failed: {loadError}. Showing the last loaded projects.
+          </div>
+        )}
         {projects && shown.length === 0 && (
           <Empty
             icon={<FolderPlus className="size-5" />}
-            title="No projects yet"
-            hint="Create one over a repository folder. Hermes then recognises every chat run inside it."
+            title={projects.length > 0 ? "All projects are archived" : "No projects yet"}
+            hint={
+              projects.length > 0
+                ? "Turn on Show archived to see them, or create a new project."
+                : "Create one over a repository folder. Hermes then recognises every chat run inside it."
+            }
           />
         )}
         <div className="space-y-2">
