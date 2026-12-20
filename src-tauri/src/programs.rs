@@ -16,8 +16,14 @@ use crate::missions::Mission;
 use crate::planner::{self, PlannedTask};
 use crate::store;
 
-pub const STATUSES: [&str; 6] = [
-    "planning", "awaiting", "running", "paused", "done", "failed",
+pub const STATUSES: [&str; 7] = [
+    "planning",
+    "awaiting",
+    "running",
+    "verifying",
+    "paused",
+    "done",
+    "failed",
 ];
 pub const KINDS: [&str; 6] = ["brief", "decision", "finding", "gotcha", "result", "note"];
 
@@ -837,7 +843,7 @@ pub fn export(v: &crate::vault::Vault, id: &str) -> Result<String> {
 
 /// One program with its memory and threads.
 pub fn view(id: &str) -> Result<ProgramView> {
-    let program = get(id)?.ok_or_else(|| anyhow::anyhow!("no program '{id}'"))?;
+    let mut program = get(id)?.ok_or_else(|| anyhow::anyhow!("no program '{id}'"))?;
     let threads = crate::missions::for_program(id)?;
     let memory = memory(id)?;
     let open = threads
@@ -850,6 +856,16 @@ pub fn view(id: &str) -> Result<ProgramView> {
         .as_deref()
         .and_then(|g| goals::get(g).ok().flatten())
         .map(|g| g.status);
+    if let Some(gs) = goal_status.as_deref() {
+        if STATUSES.contains(&gs) && program.status != gs {
+            let c = store::open()?;
+            c.execute(
+                "UPDATE programs SET status = ?1, updated_at = ?2 WHERE id = ?3",
+                params![gs, now(), id],
+            )?;
+            program.status = gs.to_string();
+        }
+    }
     Ok(ProgramView {
         program,
         memory,
@@ -1101,6 +1117,23 @@ mod tests {
             set_status(&p.id, "running").unwrap();
             assert_eq!(goals::get(&gid).unwrap().unwrap().status, "running");
             assert!(set_status(&p.id, "sideways").is_err());
+        });
+    }
+
+    #[test]
+    fn view_follows_the_goal_status() {
+        with_db(|| {
+            let p = program();
+            let gid = p.goal_id.clone().unwrap();
+            goals::set_status(&gid, &["planning"], "running", "x").unwrap();
+            goals::set_status(&gid, &["running"], "verifying", "x").unwrap();
+            let v = view(&p.id).unwrap();
+            assert_eq!(v.program.status, "verifying");
+            assert_eq!(v.goal_status.as_deref(), Some("verifying"));
+            assert_eq!(get(&p.id).unwrap().unwrap().status, "verifying");
+            goals::set_status(&gid, &["verifying"], "done", "x").unwrap();
+            let v = view(&p.id).unwrap();
+            assert_eq!(v.program.status, "done");
         });
     }
 }

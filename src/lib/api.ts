@@ -694,7 +694,7 @@ export interface Program {
   repos: string[];
   checks: GoalCheck[];
   goal_id: string | null;
-  status: "planning" | "awaiting" | "running" | "paused" | "done" | "failed";
+  status: "planning" | "awaiting" | "running" | "verifying" | "paused" | "done" | "failed";
   autonomy: AutonomyLevel;
   created_at: number;
   updated_at: number;
