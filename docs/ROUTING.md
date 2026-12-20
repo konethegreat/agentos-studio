@@ -107,3 +107,10 @@ turns that list into structured entries: provider family (`anthropic` or `google
 model bills against (`Gemini` or `Claude and GPT`), and a static strength hint per family and tier
 adjusted by effort. Ids it does not recognise stay in the catalog at the fallback strength so a new
 model is never hidden, and no model call is made to classify anything.
+
+`model_pick::choose` picks an Antigravity model from the catalog for an agent, role and task
+without a model call. Families whose tightest quota window is under 10 percent headroom are
+skipped; a model with at least 3 decided missions for the role in the last 60 days and a neutral
+or better smoothed score wins on its measured record (`measured`); otherwise the strongest static
+hint wins (`static`), with orchestrator models favoured for planning or design work. The result
+carries the reason and the evidence counts.

@@ -1,0 +1,448 @@
+//! Deterministic Antigravity model choice.
+//!
+//! No model call picks a model. `choose` ranks the live catalog for an agent, role and task:
+//! measured outcomes for the same role win once a model has enough decided missions, families that
+//! are out of quota headroom are skipped, and otherwise the static strength hint decides.
+
+use serde::Serialize;
+
+use crate::agents::Quota;
+use crate::missions::Mission;
+use crate::model_catalog::ModelInfo;
+
+/// Decided missions a model needs for this role before its measured record overrides static hints.
+pub const MIN_MODEL_EVIDENCE: usize = 3;
+/// Only outcomes this recent count, matching the router's window.
+pub const WINDOW_DAYS: i64 = 60;
+/// A measured model must at least reach neutral (50 on the router scale) to be picked.
+const MIN_MEASURED_SCORE: f64 = 50.0;
+/// Bonus for orchestrator models when the role or task is about planning and decomposition.
+const PLANNING_BONUS: u8 = 8;
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Choice {
+    pub id: String,
+    pub label: String,
+    pub strength: u8,
+    /// `measured` when the pick rests on decided missions for this role, else `static`.
+    pub source: String,
+    pub attempts: usize,
+    pub approvals: usize,
+    pub reason: String,
+}
+
+/// Headroom left in one quota group, or `None` when the reading has no window for it. The tightest
+/// window decides, matching how a quota reading summarises an agent. Pure.
+pub fn group_headroom(quota: &Quota, group: &str) -> Option<f64> {
+    let prefix = match group {
+        "Gemini" => "gemini",
+        "Claude and GPT" => "claude",
+        _ => return None,
+    };
+    let mut tightest: Option<f64> = None;
+    for w in &quota.windows {
+        if w.label.trim().to_ascii_lowercase().starts_with(prefix) {
+            let left = (100.0 - w.used_percent).clamp(0.0, 100.0);
+            tightest = Some(match tightest {
+                Some(cur) => cur.min(left),
+                None => left,
+            });
+        }
+    }
+    tightest
+}
+
+fn planning_work(role: &str, task: &str) -> bool {
+    const KEYS: [&str; 8] = [
+        "plan",
+        "architect",
+        "design",
+        "decompos",
+        "council",
+        "research",
+        "investigate",
+        "root cause",
+    ];
+    let text = format!(
+        "{} {}",
+        role.to_ascii_lowercase(),
+        task.to_ascii_lowercase()
+    );
+    KEYS.iter().any(|k| text.contains(k))
+}
+
+fn static_score(m: &ModelInfo, planning: bool) -> u8 {
+    let bonus = if planning && m.tier == "orchestrator" {
+        PLANNING_BONUS
+    } else {
+        0
+    };
+    (m.strength as u16 + bonus as u16).min(100) as u8
+}
+
+fn decided_in_window(m: &Mission, agent: &str, role: &str, since: i64) -> bool {
+    m.agent == agent
+        && m.role == role
+        && (m.status == "done" || m.review_verdict.is_some())
+        && m.updated_at >= since
+}
+
+/// Choose the best model from `models` for `agent`, `role` and `task`. `quota` skips families out
+/// of headroom; `history` supplies measured outcomes per model for the role; `now` bounds the
+/// window. Pure and deterministic. `None` when there is no catalog or every family is exhausted.
+pub fn choose(
+    agent: &str,
+    role: &str,
+    task: &str,
+    models: &[ModelInfo],
+    quota: Option<&Quota>,
+    history: &[Mission],
+    now: i64,
+) -> Option<Choice> {
+    if models.is_empty() {
+        return None;
+    }
+    let mut skipped: Vec<&str> = Vec::new();
+    let mut open: Vec<&ModelInfo> = Vec::new();
+    for m in models {
+        let left = quota.and_then(|q| group_headroom(q, &m.quota_group));
+        if left.is_some_and(|l| l < crate::agents::LOW_HEADROOM_PCT) {
+            if !skipped.contains(&m.quota_group.as_str()) {
+                skipped.push(&m.quota_group);
+            }
+        } else {
+            open.push(m);
+        }
+    }
+    if open.is_empty() {
+        return None;
+    }
+    let skipped_note = if skipped.is_empty() {
+        String::new()
+    } else {
+        format!("; skipped exhausted {}", skipped.join(" and "))
+    };
+
+    let since = now - WINDOW_DAYS * 86_400;
+    let mut measured: Vec<(&ModelInfo, usize, usize, f64)> = Vec::new();
+    for m in &open {
+        let mut attempts = 0usize;
+        let mut approvals = 0usize;
+        for h in history {
+            if decided_in_window(h, agent, role, since) && h.model.trim() == m.id {
+                attempts += 1;
+                if h.review_verdict.as_deref() == Some("approve") {
+                    approvals += 1;
+                }
+            }
+        }
+        if attempts >= MIN_MODEL_EVIDENCE {
+            let score = crate::router::score(approvals, attempts, 0.0);
+            if score >= MIN_MEASURED_SCORE {
+                measured.push((m, attempts, approvals, score));
+            }
+        }
+    }
+    if let Some((m, attempts, approvals, score)) = measured.into_iter().max_by(|a, b| {
+        a.3.total_cmp(&b.3)
+            .then_with(|| a.0.strength.cmp(&b.0.strength))
+            .then_with(|| a.0.id.cmp(&b.0.id))
+    }) {
+        return Some(Choice {
+            id: m.id.clone(),
+            label: m.label.clone(),
+            strength: m.strength,
+            source: "measured".into(),
+            attempts,
+            approvals,
+            reason: format!("measured {approvals}/{attempts} approved for {role} (score {score:.0}): {}{skipped_note}", m.label),
+        });
+    }
+
+    let planning = planning_work(role, task);
+    let best = open.into_iter().max_by(|a, b| {
+        static_score(a, planning)
+            .cmp(&static_score(b, planning))
+            .then_with(|| a.id.cmp(&b.id))
+    })?;
+    let score = static_score(best, planning);
+    let why = if planning && best.tier == "orchestrator" {
+        "orchestrator for planning work"
+    } else {
+        "strongest static hint"
+    };
+    Some(Choice {
+        id: best.id.clone(),
+        label: best.label.clone(),
+        strength: score,
+        source: "static".into(),
+        attempts: 0,
+        approvals: 0,
+        reason: format!("{why}: {} {score}/100 for {role}{skipped_note}", best.label),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agents::Window;
+    use crate::model_catalog::catalog;
+
+    const LIVE: &str = "Fetching available models...\n\
+gemini-4-neon-high\tGemini Neon (High)\n\
+gemini-4-neon-xhigh\tGemini Neon (XHigh)\n\
+gemini-4-neon-medium\tGemini Neon (Medium)\n\
+gemini-4-neon-low\tGemini Neon (Low)\n\
+gemini-4-carbon-medium\tGemini Carbon (Medium)\n\
+gemini-4-carbon-high\tGemini Carbon (High)\n\
+gemini-4-carbon-low\tGemini Carbon (Low)\n\
+gemini-helium-high\tGemini Helium (High)\n\
+gemini-helium-xhigh\tGemini Helium (XHigh)\n\
+gemini-helium-medium\tGemini Helium (Medium)\n\
+gemini-helium-low\tGemini Helium (Low)\n\
+gemini-4-hydrogen-high\tGemini Hydrogen (High)\n\
+gemini-4-hydrogen-xhigh\tGemini Hydrogen (XHigh)\n\
+gemini-4-hydrogen-medium\tGemini Hydrogen (Medium)\n\
+gemini-4-hydrogen-low\tGemini Hydrogen (Low)\n\
+gemini-pro-orchestrator-neon\tOrchestrator (Neon)\n\
+gemini-pro-orchestrator\tOrchestrator (Carbon)\n\
+claude-opus-5-5-low\tClaude Opus 5.5 (Low)\n\
+claude-opus-5-5-medium\tClaude Opus 5.5 (Medium)\n\
+claude-opus-5-5-high\tClaude Opus 5.5 (High)\n\
+claude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)\n\
+claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)\n\
+claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n";
+
+    const NOW: i64 = 1_800_000_000;
+
+    fn quota(gemini_used: f64, claude_used: f64) -> Quota {
+        Quota {
+            source: "agy usage".into(),
+            windows: vec![
+                Window {
+                    label: "Gemini weekly".into(),
+                    used_percent: gemini_used,
+                    resets_at: None,
+                },
+                Window {
+                    label: "Gemini 5h".into(),
+                    used_percent: 0.0,
+                    resets_at: None,
+                },
+                Window {
+                    label: "Claude and GPT weekly".into(),
+                    used_percent: claude_used,
+                    resets_at: None,
+                },
+                Window {
+                    label: "Claude and GPT 5h".into(),
+                    used_percent: 0.0,
+                    resets_at: None,
+                },
+            ],
+            ..Default::default()
+        }
+    }
+
+    fn mission(id: &str, model: &str, verdict: Option<&str>) -> Mission {
+        Mission {
+            id: id.into(),
+            repo: "sandbox".into(),
+            goal: "g".into(),
+            acceptance: "".into(),
+            role: "implementer".into(),
+            agent: "antigravity".into(),
+            status: if verdict.is_some() {
+                "done".into()
+            } else {
+                "failed".into()
+            },
+            provider: "antigravity-oauth".into(),
+            model: model.into(),
+            budget_usd: 0.0,
+            spent_usd: 0.0,
+            task_id: None,
+            reviewer: None,
+            review_verdict: verdict.map(str::to_string),
+            pr_url: None,
+            review_note: None,
+            created_at: NOW - 3600,
+            updated_at: NOW - 1800,
+            verify: None,
+        }
+    }
+
+    #[test]
+    fn static_hints_pick_the_strongest_model_and_planning_favours_orchestrator() {
+        let models = catalog(LIVE);
+        let c = choose(
+            "antigravity",
+            "implementer",
+            "add a feature",
+            &models,
+            None,
+            &[],
+            NOW,
+        )
+        .expect("a pick");
+        assert_eq!(c.id, "claude-opus-5-5-high");
+        assert_eq!(c.source, "static");
+        assert_eq!(c.strength, 94);
+        let p = choose(
+            "antigravity",
+            "planner",
+            "plan the migration and design the architecture",
+            &models,
+            None,
+            &[],
+            NOW,
+        )
+        .expect("a pick");
+        assert_eq!(p.id, "gemini-pro-orchestrator-neon");
+        assert_eq!(p.source, "static");
+        assert!(p.reason.contains("orchestrator") || p.reason.contains("plan"));
+    }
+
+    #[test]
+    fn low_quota_window_avoids_the_exhausted_family() {
+        let models = catalog(LIVE);
+        let q = quota(10.0, 96.0);
+        assert_eq!(group_headroom(&q, "Claude and GPT"), Some(4.0));
+        assert_eq!(group_headroom(&q, "Gemini"), Some(90.0));
+        let c = choose(
+            "antigravity",
+            "implementer",
+            "add a feature",
+            &models,
+            Some(&q),
+            &[],
+            NOW,
+        )
+        .expect("a pick");
+        assert_eq!(
+            c.id, "gemini-4-neon-xhigh",
+            "Claude family exhausted, Gemini open"
+        );
+        assert!(c.reason.contains("Claude and GPT"), "{}", c.reason);
+        let gemini_out = quota(95.0, 10.0);
+        let c2 = choose(
+            "antigravity",
+            "implementer",
+            "add a feature",
+            &models,
+            Some(&gemini_out),
+            &[],
+            NOW,
+        )
+        .expect("a pick");
+        assert_eq!(c2.id, "claude-opus-5-5-high");
+        let both_out = quota(95.0, 95.0);
+        assert!(choose(
+            "antigravity",
+            "implementer",
+            "x",
+            &models,
+            Some(&both_out),
+            &[],
+            NOW
+        )
+        .is_none());
+        assert!(choose("antigravity", "implementer", "x", &[], None, &[], NOW).is_none());
+    }
+
+    #[test]
+    fn evidence_above_the_threshold_overrides_static_strength() {
+        let models = catalog(LIVE);
+        let history = vec![
+            mission("M-1", "gemini-4-carbon-high", Some("approve")),
+            mission("M-2", "gemini-4-carbon-high", Some("approve")),
+            mission("M-3", "gemini-4-carbon-high", Some("approve")),
+        ];
+        let c = choose(
+            "antigravity",
+            "implementer",
+            "add a feature",
+            &models,
+            None,
+            &history,
+            NOW,
+        )
+        .expect("a pick");
+        assert_eq!(c.id, "gemini-4-carbon-high");
+        assert_eq!(c.source, "measured");
+        assert_eq!(c.attempts, 3);
+        assert_eq!(c.approvals, 3);
+        assert!(c.reason.contains("3/3"), "{}", c.reason);
+    }
+
+    #[test]
+    fn evidence_below_the_threshold_or_a_poor_record_is_ignored() {
+        let models = catalog(LIVE);
+        let two = vec![
+            mission("M-1", "gemini-4-carbon-high", Some("approve")),
+            mission("M-2", "gemini-4-carbon-high", Some("approve")),
+        ];
+        let c = choose(
+            "antigravity",
+            "implementer",
+            "add a feature",
+            &models,
+            None,
+            &two,
+            NOW,
+        )
+        .expect("a pick");
+        assert_eq!(c.id, "claude-opus-5-5-high");
+        assert_eq!(c.source, "static");
+        let rejected = vec![
+            mission("M-1", "gemini-4-carbon-high", Some("reject")),
+            mission("M-2", "gemini-4-carbon-high", Some("reject")),
+            mission("M-3", "gemini-4-carbon-high", Some("reject")),
+        ];
+        let c2 = choose(
+            "antigravity",
+            "implementer",
+            "add a feature",
+            &models,
+            None,
+            &rejected,
+            NOW,
+        )
+        .expect("a pick");
+        assert_eq!(
+            c2.id, "claude-opus-5-5-high",
+            "0/3 is not a record worth keeping"
+        );
+        assert_eq!(c2.source, "static");
+    }
+
+    #[test]
+    fn history_for_other_roles_agents_or_outside_the_window_does_not_count() {
+        let models = catalog(LIVE);
+        let mut old = mission("M-1", "gemini-4-carbon-high", Some("approve"));
+        old.updated_at = NOW - (WINDOW_DAYS + 1) * 86_400;
+        let mut other_role = mission("M-2", "gemini-4-carbon-low", Some("approve"));
+        other_role.role = "reviewer".into();
+        let mut other_agent = mission("M-3", "gemini-4-carbon-medium", Some("approve"));
+        other_agent.agent = "hermes".into();
+        let history = vec![
+            old,
+            other_role,
+            other_agent,
+            mission("M-4", "gemini-4-carbon-high", Some("approve")),
+            mission("M-5", "gemini-4-carbon-high", Some("approve")),
+        ];
+        let c = choose(
+            "antigravity",
+            "implementer",
+            "add a feature",
+            &models,
+            None,
+            &history,
+            NOW,
+        )
+        .expect("a pick");
+        assert_eq!(c.id, "claude-opus-5-5-high");
+        assert_eq!(c.source, "static");
+    }
+}

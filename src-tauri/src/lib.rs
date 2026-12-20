@@ -72,6 +72,7 @@ pub mod memory_quality;
 pub mod missions;
 pub mod model_catalog;
 pub mod model_layer;
+pub mod model_pick;
 pub mod model_watch;
 pub mod models;
 pub mod notices;
