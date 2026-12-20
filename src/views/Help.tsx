@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { BookOpen, Lightbulb, Search } from "lucide-react";
 import { api, errorText } from "../lib/api";
 import { useToast } from "../components/Toasts";
+import { Button } from "../components/ui";
 import { Markdown } from "../components/Markdown";
 import { useGuides } from "../components/Guides";
 
@@ -14,17 +15,26 @@ export function Help({ doc }: { doc?: { path: string; nonce: number } | null }) 
   const [docs, setDocs] = useState<Doc[]>([]);
   const [q, setQ] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const d = await api.helpDocs();
+      setDocs(d);
+      setError(null);
+      setSelected((cur) => cur ?? d[0]?.path ?? null);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    void api
-      .helpDocs()
-      .then((d) => {
-        setDocs(d);
-        setSelected((cur) => cur ?? d[0]?.path ?? null);
-      })
-      .catch((e) => toast("error", errorText(e)));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    void load();
+  }, [load]);
 
   // Opened from a guide's "Read more": select that document and clear any search hiding it.
   useEffect(() => {
@@ -46,7 +56,7 @@ export function Help({ doc }: { doc?: { path: string; nonce: number } | null }) 
       <div className="flex items-center gap-3 border-b border-line px-4 py-3">
         <BookOpen className="size-4 text-emerald-300" />
         <div className="text-sm font-semibold text-slate-100">Help</div>
-        <span className="text-label text-slate-500">{docs.length} documents from docs/</span>
+        <span className="text-label text-slate-500">{loading ? "Reading documents..." : error ? "Documents could not be loaded" : `${docs.length} documents from docs/`}</span>
         <div className="ml-auto flex items-center gap-2 text-label text-slate-500">
           <Lightbulb className="size-3.5" aria-hidden />
           <label className="inline-flex cursor-pointer items-center gap-1.5" title="Short hints that appear when they apply to what you are doing">
@@ -77,7 +87,7 @@ export function Help({ doc }: { doc?: { path: string; nonce: number } | null }) 
       </div>
       <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-line lg:grid-cols-[260px_1fr] lg:divide-x lg:divide-y-0">
         <ul className="min-h-0 overflow-y-auto">
-          {filtered.length === 0 && <li className="p-4 text-xs text-slate-500">Nothing matches.</li>}
+          {!loading && !error && filtered.length === 0 && <li className="p-4 text-xs text-slate-500">Nothing matches.</li>}
           {filtered.map((d) => (
             <li key={d.path}>
               <button
@@ -93,7 +103,20 @@ export function Help({ doc }: { doc?: { path: string; nonce: number } | null }) 
           ))}
         </ul>
         <div className="min-h-0 overflow-y-auto px-6 py-5">
-          {current ? <Markdown text={current.body} workingDir="" /> : <div className="text-sm text-slate-500">No document selected.</div>}
+          {loading ? (
+            <div className="text-sm text-slate-500">Loading documents...</div>
+          ) : error ? (
+            <div className="flex items-center gap-3 rounded-lg bg-amber-500/[0.06] px-3 py-2 text-small text-amber-200 ring-1 ring-amber-500/25">
+              <span>Documents could not be loaded: {error}</span>
+              <Button size="sm" variant="ghost" onClick={() => void load()}>
+                Retry
+              </Button>
+            </div>
+          ) : current ? (
+            <Markdown text={current.body} workingDir="" />
+          ) : (
+            <div className="text-sm text-slate-500">No document selected.</div>
+          )}
         </div>
       </div>
     </div>
