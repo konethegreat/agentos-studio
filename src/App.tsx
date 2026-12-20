@@ -581,7 +581,9 @@ function Studio() {
             {view === "constitution" && <ConstitutionStudio memoryTick={memoryTick} />}
             {view === "updates" && <UpdateCenter />}
             {view === "safety" && <SafetyCenter />}
-            {view === "diagnostics" && <Diagnostics onFix={(v) => go(v as View)} />}
+            {view === "diagnostics" && (
+              <Diagnostics stack={status} hermes={hermes} onFix={(v) => go(v as View)} onRefreshStatus={loadStatus} />
+            )}
             {view === "computer" && <ComputerUse />}
             {view === "projects" && <Projects onOpenSession={openSessionInChat} onNewSession={newSessionInProject} />}
             {view === "skills" && <Skills onUseSkill={useSkillInChat} />}
