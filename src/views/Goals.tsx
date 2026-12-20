@@ -85,7 +85,13 @@ export function Goals({ target = null }: { target?: RecordTarget | null }) {
       toast("error", text);
       problem ??= text;
     }
-    setOrch(await studio.orchestrator.status().catch(() => null));
+    try {
+      setOrch(await studio.orchestrator.status());
+    } catch (e) {
+      const text = errorText(e);
+      toast("error", text);
+      problem ??= `orchestrator: ${text}`;
+    }
     setLoadError(problem);
   }
 
