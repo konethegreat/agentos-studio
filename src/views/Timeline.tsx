@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeftRight, ChevronLeft, ChevronRight, Download, GitPullRequest, History, MessageCircleQuestion, Pause, Play, RefreshCw, Users } from "lucide-react";
 import { api, errorText, type MissionTimeline, type TimelineSummary } from "../lib/api";
 import { Badge, Button, Card, Empty } from "../components/ui";
@@ -33,8 +33,10 @@ function span(s: number) {
 export function Timeline() {
   const toast = useToast();
   const [list, setList] = useState<TimelineSummary[] | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [tl, setTl] = useState<MissionTimeline | null>(null);
+  const [tlError, setTlError] = useState<string | null>(null);
   const [cursor, setCursor] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
   const [filter, setFilter] = useState<"all" | "handoffs">("all");
@@ -43,9 +45,12 @@ export function Timeline() {
     try {
       const l = await api.timelineMissions();
       setList(l);
+      setListError(null);
       if (!picked && l.length) setPicked(l.find((m) => m.exchanges > 0)?.id ?? l[0].id);
     } catch (e) {
-      toast("error", errorText(e));
+      const text = errorText(e);
+      toast("error", text);
+      setListError(text);
     }
   }
 
@@ -64,17 +69,27 @@ export function Timeline() {
     return () => window.removeEventListener("agentos:timeline", onPick);
   }, []);
 
+  const loadTimeline = useCallback(
+    async (id: string) => {
+      setTl(null);
+      setTlError(null);
+      setCursor(null);
+      setPlaying(false);
+      try {
+        setTl(await api.missionTimeline(id));
+      } catch (e) {
+        const text = errorText(e);
+        setTlError(text);
+        toast("error", text);
+      }
+    },
+    [toast],
+  );
+
   useEffect(() => {
     if (!picked) return;
-    setTl(null);
-    setCursor(null);
-    setPlaying(false);
-    api
-      .missionTimeline(picked)
-      .then(setTl)
-      .catch((e) => toast("error", errorText(e)));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [picked]);
+    void loadTimeline(picked);
+  }, [picked, loadTimeline]);
 
   const steps = useMemo(() => {
     const all = tl?.steps ?? [];
@@ -117,11 +132,17 @@ export function Timeline() {
             <RefreshCw className="size-3.5" />
           </button>
         </div>
-        {list === null ? (
-          <p className="text-xs text-slate-500">Loading...</p>
-        ) : list.length === 0 ? (
-          <p className="text-xs text-slate-500">No missions yet.</p>
-        ) : (
+        {listError && (
+          <div className="mb-2 rounded-lg border border-amber-500/25 bg-amber-500/10 px-2.5 py-2 text-label text-amber-200">
+            {list ? `Refresh failed: ${listError}. Showing the last loaded missions.` : `Missions could not be loaded: ${listError}`}
+            <Button size="sm" variant="ghost" className="mt-1" onClick={() => void loadList()}>
+              Retry
+            </Button>
+          </div>
+        )}
+        {list === null && !listError && <p className="text-xs text-slate-500">Loading...</p>}
+        {list !== null && list.length === 0 && <p className="text-xs text-slate-500">No missions yet.</p>}
+        {list !== null && list.length > 0 && (
           <ul className="flex flex-col gap-1">
             {list.map((m) => (
               <li key={m.id}>
@@ -148,6 +169,14 @@ export function Timeline() {
       <section className="min-w-0 flex-1 overflow-y-auto p-6">
         {!picked ? (
           <Empty icon={<History className="size-6" />} title="No mission picked" hint="Queue a mission in Missions; its path appears here." />
+        ) : !tl && tlError ? (
+          <Card className="mx-auto max-w-2xl p-5">
+            <div className="text-sm font-semibold text-slate-100">This timeline could not be built</div>
+            <p className="mt-1 text-small text-slate-400">{tlError}</p>
+            <Button className="mt-3" size="sm" onClick={() => void loadTimeline(picked)} icon={<RefreshCw className="size-3.5" />}>
+              Retry
+            </Button>
+          </Card>
         ) : !tl ? (
           <p className="text-sm text-slate-500">Building the timeline...</p>
         ) : (
