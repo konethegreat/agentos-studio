@@ -40,18 +40,25 @@ const names = (ids: string[]) => ids.map((i) => STEP_NAME[i] ?? i).join(", ");
 /** The one-click plan: what installs with one admin prompt, what runs as you, what you sign in to. */
 function SetupEverything({ status, activeJob, onRun }: { status: StackStatus | null; activeJob: string | null; onRun: () => void }) {
   const [plan, setPlan] = useState<SetupPlan | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [tick, setTick] = useState(0);
   useEffect(() => {
     let stop = false;
     api
       .setupPlan()
       .then((p) => {
-        if (!stop) setPlan(p);
+        if (!stop) {
+          setPlan(p);
+          setErr(null);
+        }
       })
-      .catch(() => undefined);
+      .catch((e) => {
+        if (!stop) setErr(errorText(e));
+      });
     return () => {
       stop = true;
     };
-  }, [status?.checked_at, activeJob]);
+  }, [status?.checked_at, activeJob, tick]);
   const empty = plan !== null && plan.system.length + plan.user.length + plan.sign_ins.length + plan.apps.length === 0;
   return (
     <Card className="mb-5 overflow-hidden border-emerald-500/30">
@@ -60,7 +67,16 @@ function SetupEverything({ status, activeJob, onRun }: { status: StackStatus | n
         <div className="min-w-0 flex-1">
           <div className="text-base font-semibold text-slate-100">{empty ? "Everything is set up" : "Set up everything"}</div>
           {plan === null ? (
-            <p className="text-small text-muted">Checking this machine...</p>
+            err ? (
+              <p className="flex flex-wrap items-center gap-2 text-small text-amber-200">
+                The setup plan could not be checked: {err}
+                <Button size="sm" variant="ghost" onClick={() => setTick((t) => t + 1)}>
+                  Retry
+                </Button>
+              </p>
+            ) : (
+              <p className="text-small text-muted">Checking this machine...</p>
+            )
           ) : empty ? (
             <p className="text-small text-muted">Every required tool is installed, signed in and connected. Optional items below are yours to add.</p>
           ) : (
@@ -99,12 +115,19 @@ function SetupEverything({ status, activeJob, onRun }: { status: StackStatus | n
 function OtherApps({ activeJob }: { activeJob: string | null }) {
   const toast = useToast();
   const [apps, setApps] = useState<HubClient[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const load = () =>
     api
       .clientsList()
-      .then(setApps)
-      .catch(() => setApps([]));
+      .then((a) => {
+        setApps(a);
+        setErr(null);
+      })
+      .catch((e) => {
+        setErr(errorText(e));
+        setApps((prev) => prev ?? []);
+      });
   useEffect(() => {
     void load();
   }, [activeJob]);
@@ -130,7 +153,16 @@ function OtherApps({ activeJob }: { activeJob: string | null }) {
           Claude Desktop, Cursor, VS Code, Windsurf and Codex can read the bus and the shared memory through the hub. They get no agent identity, so they never write as an agent.
         </p>
       </div>
+      {err && (
+        <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-2.5 text-xs text-amber-200">
+          <span>{apps.length ? "Refresh failed" : "Other apps could not be read"}: {err}</span>
+          <Button size="sm" variant="ghost" onClick={() => void load()}>
+            Retry
+          </Button>
+        </div>
+      )}
       <ul className="divide-y divide-line">
+        {apps.length === 0 && !err && <li className="px-4 py-3 text-xs text-slate-500">No supported apps found.</li>}
         {apps.map((c) => (
           <li key={c.id} className="flex items-center gap-3 px-4 py-2.5">
             {c.current ? <CheckCircle2 className="size-4 shrink-0 text-ok" /> : c.present ? <CircleAlert className="size-4 shrink-0 text-warn" /> : <Circle className="size-4 shrink-0 text-slate-600" />}
