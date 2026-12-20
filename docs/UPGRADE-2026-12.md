@@ -116,7 +116,7 @@ stored in the repo) in `docs/QODER.md`, and record the Hermes and Nous notes abo
 | 2.1 Direct `agy usage` probe | shipped (#325) |
 | 2.2 Usage panel on the Agent card | shipped (in main via #325 merge) |
 | 2.3 Per-mission token usage | planned |
-| 3.1 Model catalog | planned |
+| 3.1 Model catalog | shipped (this PR) |
 | 3.2 Deterministic `choose_model` | planned |
 | 3.3 Mission start hook and persistence | planned |
 | 3.4 Per-model outcomes | planned |
