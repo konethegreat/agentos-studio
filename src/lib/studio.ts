@@ -665,7 +665,7 @@ export const studio = {
   },
   updates: {
     check: () => invoke<UpdateReport>("check_updates"),
-    last: () => invoke<ProductUpdate[] | null>("last_update_report"),
+    last: () => invoke<UpdateReport | null>("last_update_report"),
     apply: (product: Product) => invoke<string>("apply_update", { product }),
     skip: (product: Product, version: string) => invoke<void>("skip_update", { product, version }),
     snooze: (product: Product, hours: number) => invoke<number>("snooze_update", { product, hours }),

@@ -69,8 +69,14 @@ export function UpdatesProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void studio.updates
       .last()
-      .then((p) => {
-        if (p && p.length) setProducts(p);
+      .then((r) => {
+        if (r && r.products.length) {
+          setProducts(r.products);
+          if (r.checked_at) {
+            setCheckedAt(r.checked_at);
+            lastCheck.current = Math.max(lastCheck.current, r.checked_at * 1000);
+          }
+        }
       })
       .catch(() => undefined);
     loadBackups();

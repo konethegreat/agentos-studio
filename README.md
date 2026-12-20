@@ -915,7 +915,7 @@ jobs** with each log line on click, and a job that was still running when the wi
 showing instead of vanishing. A second update or rollback for the same product is refused while one
 is running.
 
-Every update is recorded first, under `%APPDATA%\agentos-studio\backups` (or the platform config directory):
+Every update is recorded first, under `%APPDATA%\agentos-studio\backups` (or the platform config directory). Update Center offers **Roll back** only for products Studio can roll back (Hermes, Claude Code and Studio); the table below lists what each backup can do. A reloaded window restores the last check, products and check time, so it does not start blank:
 
 | Product | Backup | Update | Roll back |
 |---|---|---|---|
@@ -926,7 +926,7 @@ Every update is recorded first, under `%APPDATA%\agentos-studio\backups` (or the
 | Hermes plugins | The installed versions are recorded | `hermes plugins update`, then `hermes plugins update <name>` for any plugin the batch missed | Not from Studio; Hermes keeps each plugin's previous commit in its own history |
 | Studio | The installed version is recorded | Downloads the release installer, verifies its SHA-256 against GitHub's digest (or the published `SHA256SUMS` file when the GitHub API is unavailable) and its minisign signature against the key embedded in the app, runs it, waits for it to finish, starts the installed app and exits the old process. If the latest version cannot be confirmed, nothing is downloaded and the card says so | Installs the previous release the same way |
 
-Studio copies built from source (running out of `target\release`) are not replaced by an installer; the card says to pull and rebuild instead. Agents do not run the app exe itself: their `agentos-hub` registration points at a versioned copy (see MCP and Providers), so an installed app updates in place.
+Studio copies built from source (running out of `target\release`) are not replaced by an installer; the card says to pull and rebuild instead and the update banner stays quiet for them, since Studio cannot install a source build. Agents do not run the app exe itself: their `agentos-hub` registration points at a versioned copy (see MCP and Providers), so an installed app updates in place.
 
 Some update state lives outside Studio. A crashed Hermes updater leaves a `.hermes-update-in-progress.<pid>.<hash>.tmp` lease in the Hermes home that blocks every later update, and the Antigravity IDE can hold a plugin folder open so its installer fails with Access is denied while its record still names the old version. A five-minute pass repairs both: it quarantines a lease whose process is gone or whose expiry passed, keeping the long-lived `.lock` and the `backups/hermes-markers` copy intact, and it aligns each IDE plugin's record and files with the newest cached package only after the old folder renames aside, so a folder the IDE holds is left untouched and retried later. Repairs raise one notice and an OS alert; the last report is on Diagnostics.
 
