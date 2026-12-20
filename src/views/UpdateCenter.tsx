@@ -1,9 +1,13 @@
-import { ArchiveRestore, BellOff, CheckCircle2, Clock, ExternalLink as ExternalIcon, HelpCircle, Loader2, RefreshCw, Undo2, XCircle } from "lucide-react";
+import { ArchiveRestore, BellOff, CheckCircle2, Clock, ExternalLink as ExternalIcon, HelpCircle, Loader2, RefreshCw, TriangleAlert, Undo2, XCircle } from "lucide-react";
 import { useState } from "react";
 import { Badge, Button, Card, ExternalLink } from "../components/ui";
 import { useUpdates } from "../components/Updates";
 import { useCli } from "../components/CliDrawer";
-import type { BackupManifest, ProductUpdate, UpdateJob, UpdatePolicy } from "../lib/studio";
+import type { BackupManifest, ProductUpdate, UpdateComponent, UpdateJob, UpdatePolicy } from "../lib/studio";
+
+function componentPending(c: UpdateComponent): boolean {
+  return c.pending ?? c.note !== "Up to date";
+}
 
 function when(ts: number | null | undefined) {
   if (!ts) return "never";
@@ -28,18 +32,24 @@ function ProductCard({ p }: { p: ProductUpdate }) {
           <div className="flex items-center gap-2">
             <h3 className="text-sm font-semibold text-slate-100">{p.label}</h3>
             <StateBadge p={p} />
-            {p.skipped && <Badge className="bg-white/5 text-slate-400 ring-white/10">Skipped {p.latest}</Badge>}
+            {p.skipped && <Badge className="bg-white/5 text-slate-400 ring-white/10">{p.latest ? `Skipped ${p.latest}` : "Skipped"}</Badge>}
             {p.snoozed_until && <Badge className="bg-white/5 text-slate-400 ring-white/10">Reminding {when(p.snoozed_until)}</Badge>}
           </div>
-          <div className="mt-1 text-xs text-slate-400">
-            Installed <span className="font-mono text-slate-200">{p.current ?? "none"}</span>
-            {p.latest && (
-              <>
-                {" "}
-                · latest <span className="font-mono text-slate-200">{p.latest}</span>
-              </>
-            )}
-          </div>
+          {(p.current || p.latest) && (
+            <div className="mt-1 text-xs text-slate-400">
+              {p.current && (
+                <>
+                  Installed <span className="font-mono text-slate-200">{p.current}</span>
+                </>
+              )}
+              {p.current && p.latest && " · "}
+              {p.latest && (
+                <>
+                  latest <span className="font-mono text-slate-200">{p.latest}</span>
+                </>
+              )}
+            </div>
+          )}
           <div className="mt-1 text-label text-slate-500">{p.detail}</div>
         </div>
         <div className="flex shrink-0 flex-wrap justify-end gap-1.5">
@@ -67,18 +77,18 @@ function ProductCard({ p }: { p: ProductUpdate }) {
       {p.components && p.components.length > 0 && (
         <div className="mt-3 max-h-64 overflow-y-auto rounded-lg border border-line bg-canvas/60 px-3 py-2">
           <div className="mb-1 text-label font-semibold uppercase tracking-wide text-slate-500">
-            {p.components.length} item{p.components.length === 1 ? "" : "s"}
+            {p.components.filter(componentPending).length} of {p.components.length} item{p.components.length === 1 ? "" : "s"} with updates
           </div>
           {p.components.map((c) => (
             <div key={c.name} className="flex items-baseline gap-2 py-0.5 text-xs">
-              <span className={c.note === "Up to date" ? "text-slate-400" : "text-slate-200"}>{c.name}</span>
+              <span className={componentPending(c) ? "text-slate-200" : "text-slate-400"}>{c.name}</span>
               {(c.current || c.latest) && (
                 <span className="font-mono text-label text-slate-500">
                   {c.current ?? "unknown"}
                   {c.latest && c.latest !== c.current ? ` -> ${c.latest}` : ""}
                 </span>
               )}
-              <span className={`ml-auto shrink-0 text-label ${c.note === "Up to date" ? "text-slate-600" : "text-amber-300"}`}>{c.note}</span>
+              <span className={`ml-auto shrink-0 text-label ${componentPending(c) ? "text-amber-300" : "text-slate-600"}`}>{c.note}</span>
             </div>
           ))}
         </div>
@@ -175,8 +185,10 @@ function JobRow({ j }: { j: UpdateJob }) {
           <Loader2 className="size-3.5 shrink-0 animate-spin text-sky-300" />
         ) : j.state === "done" ? (
           <CheckCircle2 className="size-3.5 shrink-0 text-emerald-300" />
+        ) : j.state === "partial" ? (
+          <TriangleAlert className="size-3.5 shrink-0 text-amber-300" />
         ) : (
-          <XCircle className="size-3.5 shrink-0 text-red-300" />
+          <XCircle className="size-3.5 shrink-0 text-rose-300" />
         )}
         <span className="shrink-0 font-medium text-slate-200">
           {action} {name}

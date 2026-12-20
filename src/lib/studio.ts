@@ -47,6 +47,7 @@ export interface UpdateComponent {
   current: string | null;
   latest: string | null;
   note: string;
+  pending?: boolean;
 }
 
 export interface ProductUpdate {
@@ -59,6 +60,7 @@ export interface ProductUpdate {
   detail: string;
   changelog: Changelog | null;
   components?: UpdateComponent[];
+  pending_key?: string | null;
   skipped: boolean;
   snoozed_until: number | null;
   alert: boolean;
@@ -87,15 +89,21 @@ export interface JobLine {
   line: string;
 }
 
+export interface PluginApplyResult {
+  updated: string[];
+  failed: string[];
+}
+
 export interface UpdateJob {
   id: string;
   product: Product;
   action: string;
-  state: "running" | "done" | "failed";
+  state: "running" | "done" | "partial" | "failed";
   lines: JobLine[];
   started_at: number;
   finished_at: number | null;
   ok: boolean | null;
+  result?: PluginApplyResult | null;
 }
 
 export interface BackupManifest {
