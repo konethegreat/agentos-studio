@@ -37,6 +37,16 @@ Wiring a multi-agent setup by hand means hours of `PATH` fixes, CLI installs, OA
 - **Public APIs catalog.** The public-apis list (about 2,700 APIs across 50 categories) is fetched once from GitHub, cached on disk and searchable in Code > Public APIs and by agents through the `search_public_apis` hub tool: filter by category, auth and HTTPS, then copy a ready prompt for any entry. [docs/PUBLIC-APIS.md](docs/PUBLIC-APIS.md).
 - **Agent Bus, fleet manager and constitution studio.** The live queue board over your vault with mission search, status filters and a waiting line that names the reason a mission has not started, rule sync for every local repository, and one-click broadcast of your agent constitution, all from v0.1.
 
+## What is new in 2.15.0
+
+The orchestrator now shows what it is doing, load failures are visible in every screen instead of looking like empty data, and decision handoffs are spelled out.
+
+- **Orchestrator records every pass.** Each pass and the last scheduler tick are stored with their outcome and any error, and Today shows them, including the errors. When Automations are off and no goal is active, Today says "Idle: scheduler not ticking" and explains why instead of looking like a silent failure.
+- **Decisions stay with the owner.** The orchestrator no longer chooses on the owner's behalf, and Today lists which decisions reach you and why.
+- **Merge backoff checks its assumptions.** A merge that is backing off probes for conflicts and pull request status before retrying, so a conflicting or closed pull request is not retried forever.
+- **Nothing hides behind an empty state.** Every screen that loaded data now separates loading, failure and empty: a failed load shows an amber banner with the reason and a Retry button, a failed refresh keeps the last data on screen, and false empty lists or endless spinners are gone. This covers Today, Missions, Goals, Agents, Fleet, Projects, GitHub, Updates, Update Center, Memory, Time Machine, Model Layer, Reports, Constitution, Diagnostics, Skills, Control Plane, Safety, Help, Timeline, Programs, Artifacts, Public APIs, Agent Bus, Setup and the status bar.
+- **Smaller fixes.** Chat routes slash actions to the right backend and title; goal checks clear stale repositories; changing a mission agent clears stale pack and model choices; saved custom artifact domains can be cleared; prompts keep their draft when delete fails; and unused Tauri command wrappers are removed.
+
 ## What is new in 2.14.0
 
 Updates are visible, Antigravity usage is direct, Studio picks the model, and Qoder can work headless. The autonomy and memory overhaul landed in the same release.
