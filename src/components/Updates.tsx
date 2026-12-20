@@ -1,7 +1,7 @@
 import { ArrowUpCircle, BellOff, Clock, X } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { errorText } from "../lib/api";
-import { studio, studioEvents, type BackupManifest, type Product, type ProductUpdate, type UpdatePolicy, type UpdateProgress } from "../lib/studio";
+import { studio, studioEvents, type BackupManifest, type Product, type ProductUpdate, type UpdateJob, type UpdatePolicy, type UpdateProgress } from "../lib/studio";
 import { ApprovalDeclined, useGuarded } from "./ApprovalProvider";
 import { useToast } from "./Toasts";
 
@@ -16,6 +16,7 @@ interface UpdatesApi {
   clear: (p: Product) => Promise<void>;
   rollback: (b: BackupManifest) => Promise<void>;
   backups: BackupManifest[];
+  jobs: UpdateJob[];
   log: UpdateProgress[];
   busy: Product | null;
   alerts: ProductUpdate[];
@@ -38,6 +39,7 @@ export function UpdatesProvider({ children }: { children: ReactNode }) {
   const [checkedAt, setCheckedAt] = useState<number | null>(null);
   const [checking, setChecking] = useState(false);
   const [backups, setBackups] = useState<BackupManifest[]>([]);
+  const [jobs, setJobs] = useState<UpdateJob[]>([]);
   const [log, setLog] = useState<UpdateProgress[]>([]);
   const [busy, setBusy] = useState<Product | null>(null);
   const [policy, setPolicyState] = useState<UpdatePolicy | null>(null);
@@ -72,6 +74,28 @@ export function UpdatesProvider({ children }: { children: ReactNode }) {
       })
       .catch(() => undefined);
     loadBackups();
+    void studio.updates
+      .jobs()
+      .then((list) => {
+        setJobs(list);
+        const running = list.find((j) => j.state === "running");
+        if (running) {
+          setBusy(running.product);
+          setLog(
+            running.lines.map((l) => ({
+              job: running.id,
+              product: running.product,
+              level: l.level as UpdateProgress["level"],
+              line: l.line,
+              done: false,
+            })),
+          );
+        }
+      })
+      .catch(() => undefined);
+    const un3 = studioEvents.updateJob((j) => {
+      setJobs((list) => [j, ...list.filter((x) => x.id !== j.id)]);
+    });
     const un1 = studioEvents.updates((r) => {
       setProducts(r.products);
       setCheckedAt(r.checked_at);
@@ -97,6 +121,7 @@ export function UpdatesProvider({ children }: { children: ReactNode }) {
       window.removeEventListener("focus", focus);
       void un1.then((f) => f());
       void un2.then((f) => f());
+      void un3.then((f) => f());
     };
   }, [check, loadBackups, toast]);
 
@@ -174,7 +199,7 @@ export function UpdatesProvider({ children }: { children: ReactNode }) {
   const alerts = useMemo(() => products.filter((p) => p.alert), [products]);
 
   return (
-    <Ctx.Provider value={{ products, checkedAt, checking, check, apply, skip, snooze, clear, rollback, backups, log, busy, alerts, policy, setPolicy }}>{children}</Ctx.Provider>
+    <Ctx.Provider value={{ products, checkedAt, checking, check, apply, skip, snooze, clear, rollback, backups, jobs, log, busy, alerts, policy, setPolicy }}>{children}</Ctx.Provider>
   );
 }
 

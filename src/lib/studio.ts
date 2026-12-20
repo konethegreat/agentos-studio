@@ -81,6 +81,23 @@ export interface UpdateProgress {
   ok?: boolean;
 }
 
+export interface JobLine {
+  at: number;
+  level: string;
+  line: string;
+}
+
+export interface UpdateJob {
+  id: string;
+  product: Product;
+  action: string;
+  state: "running" | "done" | "failed";
+  lines: JobLine[];
+  started_at: number;
+  finished_at: number | null;
+  ok: boolean | null;
+}
+
 export interface BackupManifest {
   id: string;
   product: Product;
@@ -646,6 +663,7 @@ export const studio = {
     snooze: (product: Product, hours: number) => invoke<number>("snooze_update", { product, hours }),
     clear: (product: Product) => invoke<void>("clear_update_choice", { product }),
     backups: () => invoke<BackupManifest[]>("list_update_backups"),
+    jobs: () => invoke<UpdateJob[]>("update_jobs"),
     rollback: (backupId: string, a: Approved = {}) => invoke<string>("rollback_update", { backupId, ...a }),
     policy: () => invoke<UpdatePolicy>("update_auto_apply"),
     setPolicy: (policy: UpdatePolicy) => invoke<void>("set_update_auto_apply", { policy }),
@@ -753,6 +771,8 @@ export const studioEvents = {
   updates: (cb: (r: UpdateReport) => void): Promise<UnlistenFn> => listen<UpdateReport>("agentos://updates", (e) => cb(e.payload)),
   updateProgress: (cb: (e: UpdateProgress) => void): Promise<UnlistenFn> =>
     listen<UpdateProgress>("agentos://update-progress", (e) => cb(e.payload)),
+  updateJob: (cb: (j: UpdateJob) => void): Promise<UnlistenFn> =>
+    listen<UpdateJob>("agentos://update-job", (e) => cb(e.payload)),
 };
 
 /** Parsed form of the Rust `APPROVAL_REQUIRED|<action>|<summary>` error. */
