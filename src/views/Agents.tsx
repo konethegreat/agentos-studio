@@ -68,7 +68,7 @@ export function Agents() {
     try {
       await api.setAgyModel(model);
       setAgy((a) => (a ? { ...a, model } : a));
-      toast("ok", model ? `Antigravity now runs on ${model}` : "Antigravity uses its own default model");
+      toast("ok", model ? `Antigravity fallback default set to ${model}` : "Antigravity missions pick the best model per task");
     } catch (e) {
       toast("error", errorText(e));
     }
@@ -188,14 +188,14 @@ export function Agents() {
 
               {c.name === "antigravity" && agy && (
                 <label className="block text-xs">
-                  <span className="text-slate-500">Model for workers, reviews and asks</span>
+                  <span className="text-slate-500">Fallback default model (used when a mission does not pick one)</span>
                   <select
                     className={`${inputClass} mt-1`}
                     value={agy.model}
                     onChange={(e) => void saveAgyModel(e.target.value)}
-                    title="Each Gemini model has its own quota. When one runs out, pick another here."
+                    title="Antigravity missions pick the best model for each task at start. This default covers missions pinned to nothing, asks and reviews."
                   >
-                    <option value="">Antigravity's own default</option>
+                    <option value="">Auto: Studio picks per mission</option>
                     {agy.model && !agy.models.some(([id]) => id === agy.model) && <option value={agy.model}>{agy.model}</option>}
                     {agy.models.map(([id, label]) => (
                       <option key={id} value={id}>

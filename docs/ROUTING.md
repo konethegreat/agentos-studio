@@ -127,3 +127,9 @@ Every review verdict on an Antigravity mission updates the per-model scorecard i
 When the mission history has fewer than 3 decided missions for a model in the role window, `choose`
 falls back to that scorecard as its measured evidence, so the record survives history trimming and
 the pick reason says the basis is across missions.
+
+The Missions view loads the live `agy models` list for the Antigravity model picker and defaults
+it to Auto (best for this task); choosing a model pins it. Each mission row reads
+`mission_model_choices` (the kv `mission.model.<id>` records) to show the resolved model with its
+source and the full reason on hover, and a model pinned on the mission shows as pinned. The Agents
+view labels the global Antigravity model the fallback default, since missions now pick per task.
