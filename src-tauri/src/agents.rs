@@ -154,6 +154,7 @@ pub fn start_command(agent: &str) -> String {
         "antigravity" => {
             "agy --input-format stream-json --mode accept-edits --settings <file>".into()
         }
+        "qoder" => "qodercli -p --output-format stream-json --permission-mode accept_edits --allowed-tools <repo list>".into(),
         _ => "IDE only".into(),
     }
 }
@@ -451,12 +452,7 @@ pub fn quota_for(provider: &str, refresh: bool) -> Quota {
 }
 
 fn agent_installed(agent: &str) -> bool {
-    match agent {
-        "qoder" => {
-            crate::procs::qoder_settings().is_file() || crate::procs::find("qoder").is_some()
-        }
-        a => crate::bus::headless_available(a),
-    }
+    crate::bus::headless_available(agent)
 }
 
 fn has_identity(agent: &str) -> bool {
@@ -641,8 +637,8 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(build("claude-code", &ready).health, "ready");
-        assert_eq!(build("qoder", &ready).health, "ide only");
-        assert_eq!(build("qoder", &ready).start, "IDE only");
+        assert_eq!(build("qoder", &ready).health, "ready");
+        assert!(build("qoder", &ready).start.starts_with("qodercli -p"));
         let missing = Inputs {
             installed: false,
             ..ready.clone()

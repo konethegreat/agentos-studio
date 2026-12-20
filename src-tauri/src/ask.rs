@@ -2,9 +2,10 @@
 //!
 //! The `ask_agent` hub tool calls `ask()`. Claude Code asks Hermes to run a Notion or CLI step;
 //! Hermes asks Claude Code or Antigravity for a second opinion. The target runs one turn
-//! (`hermes chat -Q --oneshot`, `claude -p`, or `agy` with one stream-json line), in the mission's
-//! worktree when the question is about a mission, and its final text is the answer. Every ask and
-//! answer is logged on the mission (`agent_events`), with duration and metered cost.
+//! (`hermes chat -Q --oneshot`, `claude -p`, `agy` with one stream-json line, or `qodercli -p`),
+//! in the mission's worktree when the question is about a mission, and its final text is the
+//! answer. Every ask and answer is logged on the mission (`agent_events`), with duration and
+//! metered cost.
 //!
 //! Loop guard: while an agent is answering, kv `ask.busy.<agent>` holds the deadline, and that
 //! agent's own `ask_agent` calls are refused. The hub runs as a separate process per agent session
@@ -311,6 +312,32 @@ pub fn run_turn_with(
             }
             Ok((text.trim().to_string(), None, 0.0))
         }
+        "qoder" => {
+            let exe = crate::bus::qoder_cli().ok_or_else(|| {
+                anyhow::anyhow!(
+                    "qoder is not installed on this machine; install @qoder-ai/qodercli"
+                )
+            })?;
+            let owned: Vec<String> = claude_tools.iter().map(|s| s.to_string()).collect();
+            let args = crate::bus::qoder_ask_args(&owned, model);
+            let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+            let mut cmd = crate::procs::command(&exe);
+            cmd.args(&argv)
+                .current_dir(dir)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped());
+            let (code, out, err) =
+                crate::procs::run_command_with_timeout(cmd, "qodercli", Some(prompt_text), limit)?;
+            let text = out.trim().to_string();
+            if text.is_empty() {
+                bail!(
+                    "qoder gave no answer (exit {code:?}): {}",
+                    err.trim().chars().take(300).collect::<String>()
+                );
+            }
+            Ok((text, None, 0.0))
+        }
         other => bail!("{other} cannot run a headless turn"),
     };
     if r.is_ok() {
@@ -452,8 +479,11 @@ mod tests {
         assert_eq!(validate("claude-code", "Hermes", all).unwrap(), "hermes");
         assert!(validate("hermes", "hermes", all).is_err());
         assert!(validate("hermes", "human", all).is_err());
-        let e = validate("hermes", "qoder", all).unwrap_err().to_string();
-        assert!(e.contains("IDE"), "{e}");
+        assert_eq!(validate("hermes", "qoder", all).unwrap(), "qoder");
+        let e = validate("hermes", "qoder", |_| false)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("not installed"), "{e}");
         assert!(validate("hermes", "antigravity", |_| false).is_err());
         assert!(validate("hermes", "nobody", all).is_err());
     }

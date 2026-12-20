@@ -560,11 +560,10 @@ pub fn start_worker(vault: &Vault, task_id: &str, agent: &str) -> Result<WorkerI
     f(vault, task_id, agent)
 }
 
-/// Agents Studio can run without an IDE: Hermes, Claude Code (`claude -p`) and Antigravity
-/// (`agy`, headless print mode). Qoder runs inside its IDE here; its CLI (`qodercli`) is not part of
-/// the IDE install. Pure.
+/// Agents Studio can run without an IDE: Hermes, Claude Code (`claude -p`), Antigravity
+/// (`agy`), and Qoder through its CLI (`qodercli -p`). Pure.
 pub fn is_headless(agent: &str) -> bool {
-    matches!(agent, "hermes" | "claude-code" | "antigravity")
+    matches!(agent, "hermes" | "claude-code" | "antigravity" | "qoder")
 }
 
 /// The executable a headless agent runs as. Pure.
@@ -573,12 +572,44 @@ pub fn headless_bin(agent: &str) -> Option<&'static str> {
         "hermes" => Some("hermes"),
         "claude-code" => Some("claude"),
         "antigravity" => Some("agy"),
+        "qoder" => Some("qodercli"),
         _ => None,
     }
 }
 
+/// Environment variable that points Studio at a specific Qoder CLI executable.
+pub const QODER_CLI_ENV: &str = "QODER_CLI_BIN";
+
+/// Resolve the Qoder CLI: an explicit override (a file path or a tool name on PATH), else
+/// `qodercli`, else `qoder` (the native installer's command). Pure over the lookups.
+pub fn resolve_qoder_cli(
+    override_bin: Option<&str>,
+    find: impl Fn(&str) -> Option<PathBuf>,
+    is_file: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    if let Some(o) = override_bin.map(str::trim).filter(|s| !s.is_empty()) {
+        let p = PathBuf::from(o);
+        if is_file(&p) {
+            return Some(p);
+        }
+        if let Some(found) = find(o) {
+            return Some(found);
+        }
+    }
+    find("qodercli").or_else(|| find("qoder"))
+}
+
+/// The Qoder CLI executable on this machine, if installed.
+pub fn qoder_cli() -> Option<PathBuf> {
+    let env = std::env::var(QODER_CLI_ENV).ok();
+    resolve_qoder_cli(env.as_deref(), procs::find, |p| p.is_file())
+}
+
 /// A headless agent whose CLI is installed on this machine.
 pub fn headless_available(agent: &str) -> bool {
+    if agent == "qoder" {
+        return qoder_cli().is_some();
+    }
     headless_bin(agent).is_some_and(|b| procs::find(b).is_some())
 }
 
@@ -588,6 +619,75 @@ pub fn best_headless(exclude: &str, available: impl Fn(&str) -> bool) -> Option<
     ["claude-code", "antigravity", "hermes"]
         .into_iter()
         .find(|a| *a != exclude && available(a))
+}
+
+/// Tool rules for `qodercli --allowed-tools`: Claude-style rules where a bare `mcp__<server>`
+/// becomes `mcp__<server>__*` (Qoder names MCP tools by server and tool). Deduplicated, order
+/// kept. Pure.
+pub fn qoder_allow_rules(claude_rules: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for raw in claude_rules {
+        let r = raw.trim();
+        if r.is_empty() || r == "mcp__" {
+            continue;
+        }
+        let rule = match r.strip_prefix("mcp__") {
+            Some(rest) if !rest.contains("__") => format!("mcp__{rest}__*"),
+            _ => r.to_string(),
+        };
+        if !out.contains(&rule) {
+            out.push(rule);
+        }
+    }
+    out
+}
+
+fn qoder_base(output: &str, mode: &str) -> Vec<String> {
+    [
+        "-p",
+        "--output-format",
+        output,
+        "--permission-mode",
+        mode,
+        "--no-session-persistence",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
+fn push_qoder_allow(a: &mut Vec<String>, allowed: &[String]) {
+    let rules = qoder_allow_rules(allowed);
+    if !rules.is_empty() {
+        a.push("--allowed-tools".into());
+        a.push(rules.join(","));
+    }
+}
+
+/// `qodercli` arguments for a headless mission worker: print mode, stream-json output, edits in
+/// the working folder only, an explicit tool allowlist and optional model or reasoning effort.
+/// Never skips permissions (`--yolo` and `bypass_permissions` stay out). Pure.
+pub fn qoder_args(allowed: &[String], model: Option<&str>, effort: Option<&str>) -> Vec<String> {
+    let mut a = qoder_base("stream-json", "accept_edits");
+    if let Some(m) = model.filter(|m| !m.trim().is_empty()) {
+        a.extend(["--model".into(), m.trim().into()]);
+    }
+    if let Some(e) = effort.filter(|e| !e.trim().is_empty()) {
+        a.extend(["--reasoning-effort".into(), e.trim().into()]);
+    }
+    push_qoder_allow(&mut a, allowed);
+    a
+}
+
+/// `qodercli` arguments for one short read-only ask turn: plain text answer, a turn cap, the
+/// default permission mode (no automatic edits) and the read-only tool allowlist. Pure.
+pub fn qoder_ask_args(allowed: &[String], model: Option<&str>) -> Vec<String> {
+    let mut a = qoder_base("text", "default");
+    a.extend(["--max-turns".into(), "12".into()]);
+    if let Some(m) = model.filter(|m| !m.trim().is_empty()) {
+        a.extend(["--model".into(), m.trim().into()]);
+    }
+    push_qoder_allow(&mut a, allowed);
+    a
 }
 
 pub const AGY_MODEL_KEY: &str = "agents.antigravity.model";
@@ -839,12 +939,28 @@ pub fn spawn_worker(
                 Some(agy_input(&prompt)),
             )
         }
+        "qoder" if pack.is_some() => {
+            bail!("agent packs run on claude-code or hermes; Qoder cannot apply a pack's ceiling")
+        }
+        "qoder" => {
+            let model = model_from_body(&task.body);
+            let allow = crate::routing::claude_allowed_tools(&worker_extra_tools(&task.body));
+            (
+                "qodercli",
+                qoder_args(&allow, model.as_deref(), None),
+                Some(prompt.clone()),
+            )
+        }
         other => bail!(
-            "Agent '{other}' runs inside its IDE; only hermes, claude-code and antigravity run headless"
+            "Agent '{other}' runs inside its IDE; only hermes, claude-code, antigravity and qoder run headless"
         ),
     };
-    let exe = procs::find(exe_name)
-        .ok_or_else(|| anyhow!("{exe_name} is not installed. Open Setup to install it."))?;
+    let exe = if agent == "qoder" {
+        qoder_cli()
+    } else {
+        procs::find(exe_name)
+    }
+    .ok_or_else(|| anyhow!("{exe_name} is not installed. Open Setup to install it."))?;
     let mut cmd = tokio::process::Command::new(&exe);
     cmd.args(&args)
         .current_dir(&cwd)
@@ -913,7 +1029,7 @@ pub fn spawn_worker(
     }
     let tail: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let renderer: Option<fn(&str) -> Vec<String>> = match agent {
-        "claude-code" => Some(render_claude_event),
+        "claude-code" | "qoder" => Some(render_claude_event),
         "antigravity" => Some(render_agy_event),
         _ => None,
     };
@@ -1363,13 +1479,15 @@ mod tests {
         };
         let cc = mk("claude-code", true);
         let _no_folder = mk("claude-code", false);
-        let _ide = mk("qoder", true);
+        let q = mk("qoder", true);
         let _human = mk("human", true);
         let claimed = mk("antigravity", true);
         v.claim_task(&claimed, "antigravity").unwrap();
         let tasks = v.fetch_pending_tasks("all").unwrap();
         let got = auto_start_candidates(&tasks, |_| true, |b| workdir_from_body(b).is_some());
-        assert_eq!(got, vec![(cc, "claude-code".to_string())]);
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(got.contains(&(cc, "claude-code".to_string())), "{got:?}");
+        assert!(got.contains(&(q, "qoder".to_string())), "{got:?}");
         assert!(
             auto_start_candidates(&tasks, |_| false, |_| true).is_empty(),
             "nothing starts for an agent whose CLI is missing"
@@ -1521,7 +1639,134 @@ mod tests {
         assert_eq!(best_headless("claude-code", |_| true), Some("antigravity"));
         assert_eq!(best_headless("qoder", |a| a == "hermes"), Some("hermes"));
         assert_eq!(best_headless("qoder", |_| false), None);
-        assert!(is_headless("antigravity") && !is_headless("qoder"));
+        assert!(is_headless("antigravity") && is_headless("qoder"));
+        assert!(!is_headless("human"));
+    }
+
+    #[test]
+    fn the_qoder_cli_resolves_override_then_qodercli_then_qoder() {
+        let no_file = |_: &Path| false;
+        let has = |p: &Path| p == Path::new("C:/bin/qodercli.exe");
+        let find = |name: &str| match name {
+            "qodercli" => Some(PathBuf::from("C:/bin/qodercli.exe")),
+            "qoder" => Some(PathBuf::from("C:/bin/qoder.exe")),
+            "custom" => Some(PathBuf::from("C:/bin/custom.exe")),
+            _ => None,
+        };
+        assert_eq!(
+            resolve_qoder_cli(Some("C:/bin/qoder.exe"), find, |p| {
+                p == Path::new("C:/bin/qoder.exe")
+            }),
+            Some(PathBuf::from("C:/bin/qoder.exe")),
+            "an existing override path wins"
+        );
+        assert_eq!(
+            resolve_qoder_cli(Some("custom"), find, no_file),
+            Some(PathBuf::from("C:/bin/custom.exe")),
+            "an override tool name is looked up on PATH"
+        );
+        assert_eq!(
+            resolve_qoder_cli(Some("missing"), find, no_file),
+            Some(PathBuf::from("C:/bin/qodercli.exe")),
+            "a missing override falls back to the standard lookup"
+        );
+        assert_eq!(
+            resolve_qoder_cli(None, find, has),
+            Some(PathBuf::from("C:/bin/qodercli.exe"))
+        );
+        let only_qoder = |name: &str| (name == "qoder").then(|| PathBuf::from("C:/bin/qoder.exe"));
+        assert_eq!(
+            resolve_qoder_cli(None, only_qoder, no_file),
+            Some(PathBuf::from("C:/bin/qoder.exe")),
+            "the native qoder command is the second choice"
+        );
+        assert_eq!(resolve_qoder_cli(None, |_| None, no_file), None);
+        assert_eq!(resolve_qoder_cli(Some("  "), |_| None, no_file), None);
+    }
+
+    #[test]
+    fn qoder_allow_rules_expand_a_bare_mcp_server_and_dedupe() {
+        let rules = qoder_allow_rules(&[
+            "mcp__agentos-hub".into(),
+            "mcp__agentos-hub__recall".into(),
+            " Bashing ".into(),
+            "".into(),
+            "mcp__".into(),
+            "mcp__agentos-hub__*".into(),
+        ]);
+        assert_eq!(
+            rules,
+            vec![
+                "mcp__agentos-hub__*".to_string(),
+                "mcp__agentos-hub__recall".to_string(),
+                "Bashing".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn a_qoder_worker_runs_print_mode_with_an_explicit_allowlist_and_never_skips_permissions() {
+        let allowed = crate::routing::claude_allowed_tools(&["Bash(npm test*)".into()]);
+        let a = qoder_args(&allowed, Some("qwen3-coder-plus"), Some("high"));
+        assert_eq!(&a[..2], ["-p", "--output-format"]);
+        assert!(a
+            .windows(2)
+            .any(|w| w[0] == "--output-format" && w[1] == "stream-json"));
+        assert!(a
+            .windows(2)
+            .any(|w| w[0] == "--permission-mode" && w[1] == "accept_edits"));
+        assert!(a.iter().any(|x| x == "--no-session-persistence"));
+        assert!(a
+            .windows(2)
+            .any(|w| w[0] == "--model" && w[1] == "qwen3-coder-plus"));
+        assert!(a
+            .windows(2)
+            .any(|w| w[0] == "--reasoning-effort" && w[1] == "high"));
+        let idx = a.iter().position(|x| x == "--allowed-tools").unwrap();
+        let rules = &a[idx + 1];
+        assert!(rules.contains("mcp__agentos-hub__*"), "{rules}");
+        assert!(rules.contains("Bash(git *)"), "{rules}");
+        assert!(rules.contains("Bash(npm test*)"), "{rules}");
+        assert_eq!(a.iter().filter(|x| *x == "--allowed-tools").count(), 1);
+        assert!(rules.contains(','));
+        assert_eq!(rules.matches("mcp__agentos-hub__*").count(), 1);
+        for bad in [
+            "--yolo",
+            "--dangerously-skip-permissions",
+            "bypass_permissions",
+        ] {
+            assert!(
+                !a.iter().any(|x| x == bad || x.contains(bad)),
+                "{bad} in {a:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_qoder_ask_turn_is_text_only_and_stays_on_the_default_permission_mode() {
+        let allowed: Vec<String> = ["mcp__agentos-hub__recall".into(), "Read".into()].to_vec();
+        let a = qoder_ask_args(&allowed, None);
+        assert_eq!(&a[..2], ["-p", "--output-format"]);
+        assert!(a
+            .windows(2)
+            .any(|w| w[0] == "--output-format" && w[1] == "text"));
+        assert!(a
+            .windows(2)
+            .any(|w| w[0] == "--permission-mode" && w[1] == "default"));
+        assert!(a.windows(2).any(|w| w[0] == "--max-turns" && w[1] == "12"));
+        let idx = a.iter().position(|x| x == "--allowed-tools").unwrap();
+        assert_eq!(a[idx + 1], "mcp__agentos-hub__recall,Read");
+        assert!(!a.iter().any(|x| x == "--model"));
+        for bad in [
+            "--yolo",
+            "bypass_permissions",
+            "--dangerously-skip-permissions",
+        ] {
+            assert!(!a.iter().any(|x| x.contains(bad)), "{bad} in {a:?}");
+        }
+        assert!(qoder_ask_args(&[], Some("qwen3-coder-plus"))
+            .windows(2)
+            .any(|w| w[0] == "--model" && w[1] == "qwen3-coder-plus"));
     }
 
     #[test]
