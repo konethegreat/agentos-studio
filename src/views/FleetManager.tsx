@@ -15,7 +15,7 @@ const STATUS_COLOR: Record<string, string> = {
   "no commits": "bg-slate-500/10 text-slate-500 ring-slate-500/25",
 };
 
-export function FleetManager({ repos, scanning, onRescan }: { repos: RepoInfo[]; scanning: boolean; onRescan: () => Promise<void> }) {
+export function FleetManager({ repos, scanning, error, onRescan }: { repos: RepoInfo[]; scanning: boolean; error?: string | null; onRescan: () => Promise<void> }) {
   const toast = useToast();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -90,6 +90,14 @@ export function FleetManager({ repos, scanning, onRescan }: { repos: RepoInfo[];
         </div>
       </div>
 
+      {error && (
+        <div className="mb-4 flex items-center justify-between gap-3 rounded-lg bg-amber-500/[0.06] px-3 py-2 text-small text-amber-200 ring-1 ring-amber-500/25">
+          <span>{repos.length > 0 ? "Rescan failed; showing the last scan" : "The repository scan failed"}: {error}</span>
+          <Button size="sm" variant="ghost" busy={scanning} onClick={() => void onRescan()}>
+            Retry
+          </Button>
+        </div>
+      )}
       <div className="mb-4 flex items-center gap-3">
         <div className="flex flex-1 items-center gap-2 rounded-lg border border-line bg-card px-3">
           <Search className="size-4 text-slate-500" />
@@ -129,7 +137,7 @@ export function FleetManager({ repos, scanning, onRescan }: { repos: RepoInfo[];
             </tr>
           </thead>
           <tbody className="divide-y divide-line">
-            {!scanning && repos.length === 0 && (
+            {!scanning && !error && repos.length === 0 && (
               <tr>
                 <td colSpan={7} className="px-4 py-10 text-center text-xs text-slate-500">
                   No Git repositories found in your home, Desktop or Documents folders. Clone or create one, then press Rescan.
