@@ -194,6 +194,7 @@ function Studio() {
   const [workers, setWorkers] = useState<WorkerInfo[]>([]);
   const [repos, setRepos] = useState<RepoInfo[]>([]);
   const [scanning, setScanning] = useState(false);
+  const [scanError, setScanError] = useState<string | null>(null);
   const [drawer, setDrawer] = useState<string | null>(null);
   const [lines, setLines] = useState<Record<string, WorkerEvent[]>>({});
   const [setupLog, setSetupLog] = useState<SetupEvent[]>([]);
@@ -344,8 +345,11 @@ function Studio() {
     setScanning(true);
     try {
       setRepos(await api.scanFleet());
+      setScanError(null);
     } catch (e) {
-      toast("error", errorText(e));
+      const m = errorText(e);
+      setScanError(m);
+      toast("error", m);
     } finally {
       setScanning(false);
     }
@@ -571,7 +575,7 @@ function Studio() {
             )}
             {view === "control" && <ControlPlane tab={controlTab} onTab={setControlTab} onStatusChanged={() => void loadHermes()} />}
             {view === "setup" && <SetupWizard target={noticeTarget} status={status} settings={settings} setupLog={setupLog} activeJob={activeJob} onRefresh={loadStatus} onSettings={setSettings} />}
-            {view === "fleet" && <FleetManager repos={repos} scanning={scanning} onRescan={scan} />}
+            {view === "fleet" && <FleetManager repos={repos} scanning={scanning} error={scanError} onRescan={scan} />}
             {view === "agents" && <Agents />}
             {view === "goals" && <Goals target={noticeTarget} />}
             {view === "programs" && <Programs target={noticeTarget} />}
