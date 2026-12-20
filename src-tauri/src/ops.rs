@@ -81,10 +81,10 @@ pub async fn check_updates() -> CmdResult<UpdateReport> {
 }
 
 #[tauri::command]
-pub async fn last_update_report() -> CmdResult<Option<Value>> {
+pub async fn last_update_report() -> CmdResult<Option<UpdateReport>> {
     blocking(|| {
         let c = store::open()?;
-        Ok(store::kv_get(&c, "update.last_report")?.and_then(|s| serde_json::from_str(&s).ok()))
+        Ok(updates::saved_report_in(&c))
     })
     .await
 }
