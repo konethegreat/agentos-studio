@@ -86,7 +86,6 @@ export function GitHubView({ repos, onAskHermes }: { repos: RepoInfo[]; onAskHer
   const [branch, setBranch] = useState<string>("");
   const [appliedBranch, setAppliedBranch] = useState<string>("");
   const [commits, setCommits] = useState<GhCommit[]>([]);
-  const [branch, setBranch] = useState<string>("");
   const [sel, setSel] = useState<{ kind: Tab; id: number } | null>(null);
   const [creating, setCreating] = useState<"issue" | "pr" | null>(null);
 
