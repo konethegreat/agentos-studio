@@ -125,4 +125,4 @@ stored in the repo) in `docs/QODER.md`, and record the Hermes and Nous notes abo
 | 4.1 Headless Qoder runner | shipped (#336) |
 | 4.2 Ask support | shipped (#338) |
 | 4.3 Agent card, automation and copy | shipped (#339) |
-| 4.4 Machine connection and docs | shipped (this PR) |
+| 4.4 Machine connection and docs | shipped (#340) |
