@@ -4,11 +4,14 @@
 //! measured outcomes for the same role win once a model has enough decided missions, families that
 //! are out of quota headroom are skipped, and otherwise the static strength hint decides.
 
-use serde::Serialize;
+use anyhow::Result;
+use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
 
 use crate::agents::Quota;
 use crate::missions::Mission;
 use crate::model_catalog::ModelInfo;
+use crate::store;
 
 /// Decided missions a model needs for this role before its measured record overrides static hints.
 pub const MIN_MODEL_EVIDENCE: usize = 3;
@@ -180,6 +183,107 @@ pub fn choose(
         approvals: 0,
         reason: format!("{why}: {} {score}/100 for {role}{skipped_note}", best.label),
     })
+}
+
+pub const MODEL_KEY_PREFIX: &str = "mission.model.";
+
+/// Source and reason of a model Studio picked for a mission, stored at kv `mission.model.<id>`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RecordedChoice {
+    pub model: String,
+    pub label: String,
+    pub source: String,
+    pub reason: String,
+    pub strength: u8,
+    pub attempts: usize,
+    pub approvals: usize,
+    pub at: i64,
+}
+
+pub fn model_choice_key(mission_id: &str) -> String {
+    format!("{MODEL_KEY_PREFIX}{mission_id}")
+}
+
+pub fn recorded_choice_in(c: &Connection, mission_id: &str) -> Option<RecordedChoice> {
+    let raw = store::kv_get(c, &model_choice_key(mission_id))
+        .ok()
+        .flatten()?;
+    serde_json::from_str(&raw).ok()
+}
+
+/// Store the pick in `missions.model` and its source and reason in kv `mission.model.<id>`.
+pub fn record_choice_in(
+    c: &Connection,
+    mission_id: &str,
+    choice: &Choice,
+    at: i64,
+) -> Result<RecordedChoice> {
+    c.execute(
+        "UPDATE missions SET model = ?1, updated_at = ?2 WHERE id = ?3",
+        params![choice.id, at, mission_id],
+    )?;
+    let rec = RecordedChoice {
+        model: choice.id.clone(),
+        label: choice.label.clone(),
+        source: choice.source.clone(),
+        reason: choice.reason.clone(),
+        strength: choice.strength,
+        attempts: choice.attempts,
+        approvals: choice.approvals,
+        at,
+    };
+    store::kv_set(
+        c,
+        &model_choice_key(mission_id),
+        &serde_json::to_string(&rec)?,
+    )?;
+    Ok(rec)
+}
+
+/// Pick and persist a model for an Antigravity mission that names none. An explicit model or any
+/// other agent leaves the mission untouched. Pure over the supplied catalog, quota and history.
+pub fn resolve_for_mission_in(
+    c: &Connection,
+    m: &mut Mission,
+    models: &[ModelInfo],
+    quota: Option<&Quota>,
+    history: &[Mission],
+    now: i64,
+) -> Option<Choice> {
+    if !m.model.trim().is_empty() || !m.agent.trim().eq_ignore_ascii_case("antigravity") {
+        return None;
+    }
+    let task = format!("{} {}", m.goal, m.acceptance);
+    let choice = choose(&m.agent, &m.role, &task, models, quota, history, now)?;
+    if record_choice_in(c, &m.id, &choice, now).is_err() {
+        return None;
+    }
+    m.model = choice.id.clone();
+    Some(choice)
+}
+
+/// Live hook called by `missions::start`: reads the Antigravity catalog, cached quota and mission
+/// history, then applies `resolve_for_mission_in`. Skipped under unit tests and when `agy` is not
+/// installed or lists nothing, so the global default stays in place.
+pub fn apply_live(m: &mut Mission) -> Option<Choice> {
+    if cfg!(test)
+        || !m.agent.trim().eq_ignore_ascii_case("antigravity")
+        || !m.model.trim().is_empty()
+    {
+        return None;
+    }
+    let list = crate::bus::agy_models();
+    if list.is_empty() {
+        return None;
+    }
+    let models: Vec<ModelInfo> = list
+        .iter()
+        .map(|(id, label)| crate::model_catalog::classify(id, label))
+        .collect();
+    let quota = crate::antigravity_usage::cached(false);
+    let history = crate::missions::list(500).ok()?;
+    let c = store::open().ok()?;
+    resolve_for_mission_in(&c, m, &models, quota.as_ref(), &history, store::now())
 }
 
 #[cfg(test)]
@@ -444,5 +548,104 @@ claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\n";
         .expect("a pick");
         assert_eq!(c.id, "claude-opus-5-5-high");
         assert_eq!(c.source, "static");
+    }
+
+    fn fake_mission(id: &str, agent: &str, model: &str) -> Mission {
+        Mission {
+            id: id.into(),
+            repo: "sandbox".into(),
+            goal: "add a feature".into(),
+            acceptance: "tests pass".into(),
+            role: "implementer".into(),
+            agent: agent.into(),
+            status: "queued".into(),
+            provider: "antigravity-oauth".into(),
+            model: model.into(),
+            budget_usd: 0.0,
+            spent_usd: 0.0,
+            task_id: None,
+            reviewer: None,
+            review_verdict: None,
+            pr_url: None,
+            review_note: None,
+            created_at: NOW - 60,
+            updated_at: NOW - 60,
+            verify: None,
+        }
+    }
+
+    fn seed(c: &rusqlite::Connection, m: &Mission) {
+        c.execute(
+            "INSERT INTO missions (id, repo, goal, acceptance, role, agent, status, provider, model, budget_usd, spent_usd, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            rusqlite::params![
+                m.id,
+                m.repo,
+                m.goal,
+                m.acceptance,
+                m.role,
+                m.agent,
+                m.status,
+                m.provider,
+                m.model,
+                m.budget_usd,
+                m.spent_usd,
+                m.created_at,
+                m.updated_at
+            ],
+        )
+        .unwrap();
+    }
+
+    fn stored_model(c: &rusqlite::Connection, id: &str) -> String {
+        c.query_row("SELECT model FROM missions WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn an_empty_model_gets_the_pick_stored_on_the_mission() {
+        let c = crate::store::test_conn();
+        let models = catalog(LIVE);
+        let mut m = fake_mission("M-901", "antigravity", "");
+        seed(&c, &m);
+        let choice = resolve_for_mission_in(&c, &mut m, &models, None, &[], NOW).expect("pick");
+        assert_eq!(choice.id, "claude-opus-5-5-high");
+        assert_eq!(m.model, "claude-opus-5-5-high");
+        assert_eq!(stored_model(&c, "M-901"), "claude-opus-5-5-high");
+        let rec = recorded_choice_in(&c, "M-901").expect("recorded");
+        assert_eq!(rec.model, "claude-opus-5-5-high");
+        assert_eq!(rec.source, "static");
+        assert!(rec.reason.contains("static"));
+        assert_eq!(rec.at, NOW);
+
+        let mut m2 = fake_mission("M-902", "antigravity", "");
+        seed(&c, &m2);
+        let q = quota(10.0, 96.0);
+        let choice2 =
+            resolve_for_mission_in(&c, &mut m2, &models, Some(&q), &[], NOW).expect("pick");
+        assert_eq!(choice2.id, "gemini-4-neon-xhigh");
+        assert_eq!(stored_model(&c, "M-902"), "gemini-4-neon-xhigh");
+        let rec2 = recorded_choice_in(&c, "M-902").unwrap();
+        assert!(rec2.reason.contains("Claude and GPT"), "{}", rec2.reason);
+    }
+
+    #[test]
+    fn explicit_choice_always_wins_and_other_agents_are_left_alone() {
+        let c = crate::store::test_conn();
+        let models = catalog(LIVE);
+        let mut explicit = fake_mission("M-903", "antigravity", "gemini-4-neon-low");
+        seed(&c, &explicit);
+        assert!(resolve_for_mission_in(&c, &mut explicit, &models, None, &[], NOW).is_none());
+        assert_eq!(explicit.model, "gemini-4-neon-low");
+        assert_eq!(stored_model(&c, "M-903"), "gemini-4-neon-low");
+        assert!(recorded_choice_in(&c, "M-903").is_none());
+
+        let mut hermes = fake_mission("M-904", "hermes", "");
+        seed(&c, &hermes);
+        assert!(resolve_for_mission_in(&c, &mut hermes, &models, None, &[], NOW).is_none());
+        assert_eq!(hermes.model, "");
+        assert!(recorded_choice_in(&c, "M-904").is_none());
     }
 }
