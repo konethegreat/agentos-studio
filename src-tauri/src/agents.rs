@@ -34,7 +34,7 @@ pub struct Window {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct Quota {
-    /// Where the reading came from: `hermes usage`, `openrouter credits`, or `none`.
+    /// Where the reading came from: `agy usage`, `hermes usage`, `worker log`, or `none`.
     pub source: String,
     /// Percent left in the tightest window, when the provider reports windows.
     pub headroom_pct: Option<f64>,
@@ -503,15 +503,16 @@ pub fn cards(refresh: bool) -> Vec<AgentCard> {
                     ..Default::default()
                 },
                 "claude-code" => quota_for(CLAUDE_PROVIDER, refresh),
-                // agy and Hermes' Antigravity DirectSDK plugin share the Antigravity subscription.
-                "antigravity" => {
+                // agy reads the subscription quota directly; Hermes is the fallback. Hermes'
+                // Antigravity DirectSDK plugin shares the same subscription.
+                "antigravity" => crate::antigravity_usage::cached(refresh).unwrap_or_else(|| {
                     let q = quota_for("antigravity-subscription-directsdk", refresh);
                     if q.headroom_pct.is_some() {
                         q
                     } else {
                         quota_for("antigravity-oauth", refresh)
                     }
-                }
+                }),
                 "hermes" if !hp.is_empty() => quota_for(&hp, refresh),
                 _ => none_quota("this agent reports no quota to Studio"),
             };
