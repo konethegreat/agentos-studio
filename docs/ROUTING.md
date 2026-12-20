@@ -97,3 +97,13 @@ a running mission. Off, it only shows what it would pick.
 A mission for agent `auto` gets its agent from live quota and measured outcomes when it starts, and
 non-urgent work waits for a subscription window to reset instead of switching to metered spend. See
 [AGENTS.md](AGENTS.md#quota-aware-assignment).
+
+## Antigravity model catalog (2026-12)
+
+`agy models` prints one `id<TAB>label` line per Antigravity model across the Gemini and Claude
+families, most with an effort suffix (`low`, `medium`, `high`, `xhigh`). `model_catalog::catalog`
+turns that list into structured entries: provider family (`anthropic` or `google`), tier (`opus`,
+`sonnet`, `orchestrator`, `neon`, `carbon`, `helium`, `hydrogen`), effort, the quota group the
+model bills against (`Gemini` or `Claude and GPT`), and a static strength hint per family and tier
+adjusted by effort. Ids it does not recognise stay in the catalog at the fallback strength so a new
+model is never hidden, and no model call is made to classify anything.

@@ -70,6 +70,7 @@ pub mod memory_index;
 pub mod memory_ledger;
 pub mod memory_quality;
 pub mod missions;
+pub mod model_catalog;
 pub mod model_layer;
 pub mod model_watch;
 pub mod models;
