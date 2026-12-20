@@ -34,6 +34,7 @@ export function Projects({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [sessions, setSessions] = useState<Record<string, ProjectSession[]>>({});
+  const [sessErr, setSessErr] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
@@ -59,8 +60,15 @@ export function Projects({
       try {
         const list = await api.projectSessions(slug);
         setSessions((prev) => ({ ...prev, [slug]: list }));
+        setSessErr((prev) => {
+          const next = { ...prev };
+          delete next[slug];
+          return next;
+        });
       } catch (e) {
-        toast("error", errorText(e));
+        const m = errorText(e);
+        setSessErr((prev) => ({ ...prev, [slug]: m }));
+        toast("error", m);
       } finally {
         setBusy(null);
       }
@@ -226,7 +234,15 @@ export function Projects({
                 {expanded && (
                   <div className="border-t border-line px-4 py-2">
                     {busy === `s:${p.slug}` && <Loader2 className="my-2 size-4 animate-spin text-slate-500" />}
-                    {list.length === 0 && busy !== `s:${p.slug}` && <div className="py-2 text-small text-slate-600">No sessions in these folders yet.</div>}
+                    {sessErr[p.slug] && busy !== `s:${p.slug}` && (
+                      <div className="my-2 flex items-center justify-between gap-3 rounded-lg bg-amber-500/[0.06] px-3 py-2 text-small text-amber-200 ring-1 ring-amber-500/25">
+                        <span>Sessions could not be read: {sessErr[p.slug]}</span>
+                        <Button size="sm" variant="ghost" onClick={() => void loadSessions(p.slug)}>
+                          Retry
+                        </Button>
+                      </div>
+                    )}
+                    {sessions[p.slug] !== undefined && list.length === 0 && busy !== `s:${p.slug}` && !sessErr[p.slug] && <div className="py-2 text-small text-slate-600">No sessions in these folders yet.</div>}
                     <div className="divide-y divide-line/50">
                       {list.map((s) => (
                         <div key={s.id} className="flex items-center gap-2 py-1.5">
