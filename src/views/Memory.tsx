@@ -57,6 +57,16 @@ export function Memory() {
   const [busy, setBusy] = useState(false);
   const [vaultError, setVaultError] = useState<string | null>(null);
   const [notion, setNotion] = useState<{ connected: boolean; has_parent: boolean } | null>(null);
+  const [notionErr, setNotionErr] = useState<string | null>(null);
+
+  async function loadNotion() {
+    try {
+      setNotion(await api.notionStatus());
+      setNotionErr(null);
+    } catch (e) {
+      setNotionErr(errorText(e));
+    }
+  }
 
   async function load() {
     setBusy(true);
@@ -74,7 +84,7 @@ export function Memory() {
 
   useEffect(() => {
     void load();
-    void api.notionStatus().then(setNotion).catch(() => undefined);
+    void loadNotion();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -249,6 +259,14 @@ export function Memory() {
           <RefreshCw className={`size-3.5 ${busy ? "animate-spin" : ""}`} /> Refresh
         </button>
       </div>
+      {notionErr && (
+        <div className="flex items-center justify-between gap-3 border-b border-amber-500/25 bg-amber-500/10 px-4 py-2 text-small text-amber-200">
+          <span>Notion status could not be read, so the sync buttons may run a dry run: {notionErr}</span>
+          <button onClick={() => void loadNotion()} className="shrink-0 text-amber-200 underline hover:text-amber-100">
+            Retry
+          </button>
+        </div>
+      )}
 
       <div className="grid min-h-0 flex-1 grid-cols-1 xl:grid-cols-2">
         <section
