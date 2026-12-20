@@ -669,6 +669,7 @@ pub fn run_gui() {
             commands::agy_model_set,
             commands::agent_events,
             commands::mission_kinds,
+            commands::mission_model_choices,
             commands::set_mission_kind,
             commands::set_mission_urgent,
             commands::mission_timeline,

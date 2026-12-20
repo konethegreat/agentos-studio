@@ -120,8 +120,8 @@ stored in the repo) in `docs/QODER.md`, and record the Hermes and Nous notes abo
 | 3.2 Deterministic `choose_model` | shipped (#333) |
 | 3.3 Mission start hook and persistence | shipped (#334) |
 | 3.4 Per-model outcomes | shipped (#335) |
-| 3.5 Model UI | planned |
-| 4.1 Headless Qoder runner | shipped (this PR) |
+| 3.5 Model UI | shipped (this PR) |
+| 4.1 Headless Qoder runner | shipped (#336) |
 | 4.2 Ask support | planned |
 | 4.3 Agent card, automation and copy | planned |
 | 4.4 Machine connection and docs | planned |

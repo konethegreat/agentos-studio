@@ -59,6 +59,7 @@ export function Missions({ repos, target = null }: { repos: string[]; target?: R
   const [allowMerge, setAllowMerge] = useState(false);
   const [router, setRouter] = useState<{ role: string; pick: { provider: string; model: string; score: number; reason: string } | null; decline: string | null }[]>([]);
   const [providers, setProviders] = useState<{ id: string; label: string; models: string[]; active: boolean }[]>([]);
+  const [agyModels, setAgyModels] = useState<[string, string][]>([]);
   const [form, setForm] = useState({
     repo: repos[0] ?? "",
     goal: "",
@@ -78,6 +79,7 @@ export function Missions({ repos, target = null }: { repos: string[]; target?: R
     void api.agentPacksInstalled().then(setPacks).catch(() => undefined);
   }, []);
   const [kinds, setKinds] = useState<Record<string, string>>({});
+  const [choices, setChoices] = useState<Record<string, { model: string; label: string; source: string; reason: string }>>({});
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<MissionFilter>("all");
   const q = query.trim().toLowerCase();
@@ -111,6 +113,11 @@ export function Missions({ repos, target = null }: { repos: string[]; target?: R
       void invoke<Record<string, string>>("mission_kinds", { ids: list.map((m) => m.id) })
         .then(setKinds)
         .catch(() => undefined);
+      void invoke<Record<string, { model: string; label: string; source: string; reason: string }>>("mission_model_choices", {
+        ids: list.map((m) => m.id),
+      })
+        .then(setChoices)
+        .catch(() => undefined);
       const blocked = list.filter((m) => m.status === "blocked").map((m) => m.id);
       if (blocked.length)
         void invoke<Record<string, string>>("mission_notion_authors", { ids: blocked })
@@ -140,6 +147,10 @@ export function Missions({ repos, target = null }: { repos: string[]; target?: R
       })
       .catch(() => undefined);
     void api.modelCatalog().then((c) => setProviders(c.providers)).catch(() => undefined);
+    void api
+      .agyModel()
+      .then(([, list]) => setAgyModels(list))
+      .catch(() => undefined);
     void api.routerVerdicts().then(setRouter).catch(() => undefined);
     void invoke<boolean>("router_auto").then(setRouterAuto).catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -590,21 +601,39 @@ placeholder="What should the agent do? One clear outcome."
               ))}
             </select>
           </label>
-          <label className="text-label text-slate-400">
-            Model (empty means the active model)
-            <select
-              value={form.model}
-              onChange={(e) => setForm({ ...form, model: e.target.value })}
-              className="mt-1 h-8 w-full rounded-lg bg-white/[0.03] px-2 text-xs text-slate-200 outline-none ring-1 ring-line"
-            >
-              <option value="">Inherit active model</option>
-              {(providers.find((p) => p.id === form.provider)?.models ?? []).map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </select>
-          </label>
+          {form.agent.trim() === "antigravity" ? (
+            <label className="text-label text-slate-400" title="Auto picks the best Antigravity model for this task when the mission starts, using the live catalog, quota headroom and recorded outcomes. Pick a model to pin it.">
+              Model (Auto picks the best for the task)
+              <select
+                value={form.model}
+                onChange={(e) => setForm({ ...form, model: e.target.value })}
+                className="mt-1 h-8 w-full rounded-lg bg-white/[0.03] px-2 text-xs text-slate-200 outline-none ring-1 ring-line"
+              >
+                <option value="">Auto (best for this task)</option>
+                {agyModels.map(([id, label]) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <label className="text-label text-slate-400">
+              Model (empty means the active model)
+              <select
+                value={form.model}
+                onChange={(e) => setForm({ ...form, model: e.target.value })}
+                className="mt-1 h-8 w-full rounded-lg bg-white/[0.03] px-2 text-xs text-slate-200 outline-none ring-1 ring-line"
+              >
+                <option value="">Inherit active model</option>
+                {(providers.find((p) => p.id === form.provider)?.models ?? []).map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label className="text-label text-slate-400">
             Budget in USD (0 means no OpenRouter spend)
             <input
@@ -735,6 +764,21 @@ placeholder="What should the agent do? One clear outcome."
                 <span className={`shrink-0 text-2xs ${pins[m.id].source === "router" ? "text-sky-300" : "text-slate-500"}`} title={[pins[m.id].reason, pins[m.id].shadow ? `Router: ${pins[m.id].shadow}` : ""].filter(Boolean).join("\n")}>
                   {pins[m.id].source === "inherit" ? "default model" : `${pins[m.id].model || pins[m.id].provider} via ${pins[m.id].source}`}
                 </span>
+              )}
+              {choices[m.id] ? (
+                <span
+                  className={`shrink-0 text-2xs ${choices[m.id].source === "measured" ? "text-emerald-300" : "text-slate-400"}`}
+                  title={choices[m.id].reason}
+                >
+                  {choices[m.id].label || choices[m.id].model} via {choices[m.id].source}
+                </span>
+              ) : (
+                m.agent.trim().toLowerCase() === "antigravity" &&
+                m.model && (
+                  <span className="shrink-0 text-2xs text-slate-500" title="Model pinned on this mission">
+                    {m.model} pinned
+                  </span>
+                )
               )}
               {m.pr_url && (
                 <a

@@ -1957,6 +1957,14 @@ pub async fn agent_events(
 }
 
 /// Each mission's kind: `work`, or `decision` for a council.
+/// The Antigravity model Studio picked for each mission, with source and reason.
+#[tauri::command]
+pub async fn mission_model_choices(
+    ids: Vec<String>,
+) -> CmdResult<std::collections::BTreeMap<String, crate::model_pick::RecordedChoice>> {
+    blocking(move || Ok(crate::model_pick::choices(&ids))).await
+}
+
 #[tauri::command]
 pub async fn mission_kinds(
     ids: Vec<String>,

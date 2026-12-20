@@ -286,6 +286,16 @@ pub fn resolve_for_mission_in(
     Some(choice)
 }
 
+/// Recorded picks for a set of missions, from kv `mission.model.<id>`. Live store only.
+pub fn choices(ids: &[String]) -> std::collections::BTreeMap<String, RecordedChoice> {
+    let Ok(c) = store::open() else {
+        return Default::default();
+    };
+    ids.iter()
+        .filter_map(|id| recorded_choice_in(&c, id).map(|r| (id.clone(), r)))
+        .collect()
+}
+
 /// Live hook called by `missions::start`: reads the Antigravity catalog, cached quota and mission
 /// history, then applies `resolve_for_mission_in`. Skipped under unit tests and when `agy` is not
 /// installed or lists nothing, so the global default stays in place.
