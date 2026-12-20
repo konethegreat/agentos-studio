@@ -502,6 +502,8 @@ pub struct UpdateComponent {
     pub current: Option<String>,
     pub latest: Option<String>,
     pub note: String,
+    #[serde(default)]
+    pub pending: bool,
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
@@ -511,6 +513,10 @@ pub struct ProductUpdate {
     pub installed: bool,
     pub current: Option<String>,
     pub latest: Option<String>,
+    /// Stable identity of the pending update used by skip, snooze and one-time notifications
+    /// when the product has no single version (Hermes plugins: the pending plugin set).
+    #[serde(default)]
+    pub pending_key: Option<String>,
     /// `up_to_date`, `available`, `unknown` or `not_installed`.
     pub state: String,
     pub detail: String,
@@ -873,6 +879,95 @@ pub fn plugins_pending(json: &str) -> Option<Vec<String>> {
     )
 }
 
+/// Outcome of a Hermes plugin update: the plugins that updated and the ones that failed.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct PluginApplyResult {
+    pub updated: Vec<String>,
+    pub failed: Vec<String>,
+}
+
+impl PluginApplyResult {
+    pub fn complete(&self) -> bool {
+        self.failed.is_empty()
+    }
+
+    /// `done`, `partial` or `failed`: any failure keeps the job out of `done`.
+    pub fn state(&self) -> &'static str {
+        if self.failed.is_empty() {
+            "done"
+        } else if self.updated.is_empty() {
+            "failed"
+        } else {
+            "partial"
+        }
+    }
+
+    pub fn summary(&self) -> String {
+        let mut msg = if self.updated.is_empty() {
+            "No plugin was updated".to_string()
+        } else {
+            format!("Hermes plugins updated: {}", self.updated.join(", "))
+        };
+        if !self.failed.is_empty() {
+            msg.push_str(&format!("; failed: {}", self.failed.join(", ")));
+        }
+        msg
+    }
+}
+
+/// Build the Hermes plugins product row from the per-plugin rows. Each plugin keeps its own
+/// versions; the product itself has no version, so its pending identity is the pending plugin
+/// set. Pure.
+pub fn plugins_update(rows: Vec<PluginRow>) -> ProductUpdate {
+    let mut p = base("hermes-plugins");
+    p.installed = true;
+    p.can_update = true;
+    p.update_note = "Runs hermes plugins update for every plugin with an update. The Claude and Antigravity providers are plugins, so keeping them current keeps those sign-ins working.".into();
+    let pending: Vec<&PluginRow> = rows.iter().filter(|r| r.pending).collect();
+    p.components = rows
+        .iter()
+        .map(|r| UpdateComponent {
+            name: r.name.clone(),
+            current: r.current.clone(),
+            latest: r.latest.clone(),
+            note: r.note.clone(),
+            pending: r.pending,
+        })
+        .collect();
+    if pending.is_empty() {
+        p.state = "up_to_date".into();
+        p.detail = format!("Every one of the {} plugins is current", rows.len());
+    } else {
+        let names: Vec<&str> = pending.iter().map(|r| r.name.as_str()).collect();
+        p.state = "available".into();
+        p.detail = format!("Updates for {}", names.join(", "));
+        p.pending_key = plugin_pending_key(&rows);
+    }
+    p
+}
+
+/// Deterministic identity of the pending plugin set: names with their current and target
+/// versions (or the fix note when no version is reported). Pure.
+pub fn plugin_pending_key(rows: &[PluginRow]) -> Option<String> {
+    let parts: Vec<String> = rows
+        .iter()
+        .filter(|r| r.pending)
+        .map(|r| {
+            let cur = r.current.as_deref().unwrap_or("?");
+            let to = match r.latest.as_deref() {
+                Some(v) => v,
+                None => r.note.as_str(),
+            };
+            format!("{}@{cur}>{to}", r.name)
+        })
+        .collect();
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(";"))
+    }
+}
+
 pub fn check_plugins() -> ProductUpdate {
     let mut p = base("hermes-plugins");
     if procs::find("hermes").is_none() {
@@ -880,9 +975,6 @@ pub fn check_plugins() -> ProductUpdate {
         p.detail = "hermes was not found on PATH".into();
         return p;
     }
-    p.installed = true;
-    p.can_update = true;
-    p.update_note = "Runs hermes plugins update for every plugin with an update. The Claude and Antigravity providers are plugins, so keeping them current keeps those sign-ins working.".into();
     let out = procs::run_with_timeout(
         "hermes",
         &["plugins", "check-updates", "--json"],
@@ -891,33 +983,14 @@ pub fn check_plugins() -> ProductUpdate {
         Duration::from_secs(120),
     );
     match out.ok().and_then(|(_, o, _)| plugin_rows(&o)) {
-        Some(rows) => {
-            let pending: Vec<&PluginRow> = rows.iter().filter(|r| r.pending).collect();
-            p.components = rows
-                .iter()
-                .map(|r| UpdateComponent {
-                    name: r.name.clone(),
-                    current: r.current.clone(),
-                    latest: r.latest.clone(),
-                    note: r.note.clone(),
-                })
-                .collect();
-            if pending.is_empty() {
-                p.state = "up_to_date".into();
-                p.detail = format!("Every one of the {} plugins is current", rows.len());
-                p.current = Some("current".into());
-                p.latest = Some("current".into());
-            } else {
-                let names: Vec<&str> = pending.iter().map(|r| r.name.as_str()).collect();
-                p.state = "available".into();
-                p.current = Some("installed".into());
-                p.latest = Some(names.join(", "));
-                p.detail = format!("Updates for {}", names.join(", "));
-            }
+        Some(rows) => plugins_update(rows),
+        None => {
+            p.installed = true;
+            p.can_update = true;
+            p.detail = "Could not check: hermes plugins check-updates gave no result".into();
+            p
         }
-        None => p.detail = "Could not check: hermes plugins check-updates gave no result".into(),
     }
-    p
 }
 
 /// When the next update check runs: soon after a check that could not reach a source (offline,
@@ -997,12 +1070,18 @@ pub fn check_studio() -> ProductUpdate {
     p
 }
 
+/// The identity of the pending update used by skip, snooze and one-time notifications.
+fn update_identity(p: &ProductUpdate) -> Option<String> {
+    p.latest.clone().or_else(|| p.pending_key.clone())
+}
+
 fn decorate(c: &rusqlite::Connection, p: &mut ProductUpdate) {
+    let identity = update_identity(p);
     let skip = store::kv_get(c, &format!("update.skip.{}", p.product))
         .ok()
         .flatten();
-    p.skipped = skip.is_some() && skip == p.latest;
-    p.snoozed_until = read_snooze(c, &p.product, p.latest.as_deref());
+    p.skipped = skip.is_some() && skip == identity;
+    p.snoozed_until = read_snooze(c, &p.product, identity.as_deref());
     p.alert = p.state == "available" && !p.skipped && p.snoozed_until.is_none();
 }
 
@@ -1038,9 +1117,11 @@ fn latest_in_report(json: &str, product: &str) -> Option<String> {
     list.as_array()?
         .iter()
         .find(|p| p.get("product").and_then(Value::as_str) == Some(product))
-        .and_then(|p| p.get("latest"))
-        .and_then(Value::as_str)
-        .map(str::to_string)
+        .and_then(|p| {
+            ["latest", "pending_key"]
+                .iter()
+                .find_map(|k| p.get(*k).and_then(Value::as_str).map(str::to_string))
+        })
 }
 
 pub fn check_all() -> UpdateReport {
@@ -1084,7 +1165,7 @@ pub fn take_notifications(report: &UpdateReport) -> Vec<ProductUpdate> {
     let mut out = Vec::new();
     for p in report.products.iter().filter(|p| p.alert) {
         let key = format!("update.notified.{}", p.product);
-        let latest = p.latest.clone().unwrap_or_default();
+        let latest = update_identity(p).unwrap_or_default();
         if store::kv_get(&c, &key).ok().flatten().as_deref() != Some(latest.as_str()) {
             let _ = store::kv_set(&c, &key, &latest);
             out.push(p.clone());
@@ -1094,12 +1175,13 @@ pub fn take_notifications(report: &UpdateReport) -> Vec<ProductUpdate> {
 }
 
 pub fn notification_body(p: &ProductUpdate) -> String {
-    let head = format!(
-        "{} {} is available (you have {}).",
-        p.label,
-        p.latest.clone().unwrap_or_default(),
-        p.current.clone().unwrap_or_default()
-    );
+    let head = match (&p.latest, &p.current) {
+        (Some(latest), Some(current)) => {
+            format!("{} {latest} is available (you have {current}).", p.label)
+        }
+        (Some(latest), None) => format!("{} {latest} is available.", p.label),
+        _ => format!("{}: {}", p.label, p.detail),
+    };
     match p.changelog.as_ref().and_then(|c| c.highlights.first()) {
         Some(h) => format!("{head} {h}"),
         None => head,
@@ -1108,6 +1190,10 @@ pub fn notification_body(p: &ProductUpdate) -> String {
 
 pub fn skip_version(product: &str, version: &str) -> Result<()> {
     check_product(product)?;
+    let version = version.trim();
+    if version.is_empty() {
+        bail!("No pending version to skip for {product}");
+    }
     let c = store::open()?;
     store::kv_set(&c, &format!("update.skip.{product}"), version)?;
     permissions::audit_in(&c, "update.skip", product, version, "ok")
@@ -1229,17 +1315,20 @@ pub struct JobLine {
 
 /// One update or rollback job as the Update Center sees it, with its bounded log so a job that
 /// was running when the window reloaded is still visible.
-#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct UpdateJob {
     pub id: String,
     pub product: String,
     pub action: String,
-    /// `running`, `done` or `failed`.
+    /// `running`, `done`, `partial` or `failed`.
     pub state: String,
     pub lines: Vec<JobLine>,
     pub started_at: i64,
     pub finished_at: Option<i64>,
     pub ok: Option<bool>,
+    /// Structured outcome when the product has one (Hermes plugins: `{updated, failed}`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<Value>,
 }
 
 impl UpdateJob {
@@ -1275,6 +1364,7 @@ impl JobRegistry {
             started_at: at,
             finished_at: None,
             ok: None,
+            result: None,
         });
         if self.jobs.len() > MAX_KEPT_JOBS {
             let drop_n = self.jobs.len() - MAX_KEPT_JOBS;
@@ -1298,11 +1388,27 @@ impl JobRegistry {
     }
 
     pub fn finish(&mut self, id: &str, at: i64, ok: bool, line: &str) -> Option<UpdateJob> {
+        let state = if ok { "done" } else { "failed" };
+        self.finish_state(id, at, state, ok, line, None)
+    }
+
+    /// Finish a job with an explicit state (`done`, `partial` or `failed`) and a structured
+    /// result. A partial job is not a success: `ok` stays false.
+    pub fn finish_state(
+        &mut self,
+        id: &str,
+        at: i64,
+        state: &str,
+        ok: bool,
+        line: &str,
+        result: Option<Value>,
+    ) -> Option<UpdateJob> {
         self.line(id, at, if ok { "ok" } else { "error" }, line);
         let j = self.jobs.iter_mut().find(|j| j.id == id)?;
-        j.state = if ok { "done" } else { "failed" }.into();
+        j.state = state.into();
         j.finished_at = Some(at);
         j.ok = Some(ok);
+        j.result = result;
         Some(j.clone())
     }
 
@@ -1372,11 +1478,13 @@ impl Progress {
         );
     }
     fn finish(&self, ok: bool, line: impl Into<String>) {
-        let line = line.into();
+        self.finish_state(if ok { "done" } else { "failed" }, ok, line.into(), None);
+    }
+    fn finish_state(&self, state: &str, ok: bool, line: String, result: Option<Value>) {
         let finished = registry()
             .lock()
             .ok()
-            .and_then(|mut g| g.finish(&self.job, store::now(), ok, &line));
+            .and_then(|mut g| g.finish_state(&self.job, store::now(), state, ok, &line, result));
         if let Some(job) = finished {
             emit_job(&self.app, &job);
         }
@@ -1450,12 +1558,19 @@ fn require_ok(pg: &Progress, tool: &str, args: &[&str], cwd: Option<&Path>) -> R
     Ok(out)
 }
 
+/// How a job closes: a plain success line, or a structured plugin result whose state is
+/// derived from the updated and failed lists.
+enum JobEnd {
+    Done(String),
+    Plugin(PluginApplyResult),
+}
+
 fn spawn_job(
     app: AppHandle,
     product: &str,
     action: &'static str,
     target: String,
-    f: impl FnOnce(&Progress) -> Result<String> + Send + 'static,
+    f: impl FnOnce(&Progress) -> Result<JobEnd> + Send + 'static,
 ) -> Result<String> {
     Ok(spawn_job_joined(app, product, action, target, f)?.0)
 }
@@ -1465,7 +1580,7 @@ fn spawn_job_joined(
     product: &str,
     action: &'static str,
     target: String,
-    f: impl FnOnce(&Progress) -> Result<String> + Send + 'static,
+    f: impl FnOnce(&Progress) -> Result<JobEnd> + Send + 'static,
 ) -> Result<(String, std::thread::JoinHandle<()>)> {
     let job = store::new_id();
     {
@@ -1486,7 +1601,7 @@ fn spawn_job_joined(
     let product_owned = product.to_string();
     let target_owned = target.clone();
     let handle = std::thread::spawn(move || match f(&pg) {
-        Ok(msg) => {
+        Ok(JobEnd::Done(msg)) => {
             permissions::audit(action, &target, &msg, "ok");
             if action == "update.apply" {
                 let title = format!("{} updated", label(&product_owned));
@@ -1494,6 +1609,19 @@ fn spawn_job_joined(
                     crate::reports::record_here("update.applied", "", &title, &msg, &target_owned);
             }
             pg.finish(true, msg);
+        }
+        Ok(JobEnd::Plugin(result)) => {
+            let msg = result.summary();
+            let state = result.state();
+            let ok = result.complete();
+            let value = serde_json::to_value(&result).ok();
+            permissions::audit(action, &target, &msg, if ok { "ok" } else { "error" });
+            if action == "update.apply" {
+                let title = format!("{} updated", label(&product_owned));
+                let _ =
+                    crate::reports::record_here("update.applied", "", &title, &msg, &target_owned);
+            }
+            pg.finish_state(state, ok, msg, value);
         }
         Err(e) => {
             permissions::audit(action, &target, &format!("{e:#}"), "error");
@@ -1858,8 +1986,23 @@ fn start_apply(app: AppHandle, product: &str) -> Result<(String, std::thread::Jo
     if !status.can_update {
         bail!("{}", status.update_note);
     }
-    let from = status.current.clone().unwrap_or_default();
-    let to = status.latest.clone().unwrap_or_default();
+    let pending_plugins: Vec<String> = status
+        .components
+        .iter()
+        .filter(|c| c.pending)
+        .map(|c| c.name.clone())
+        .collect();
+    let from = status.current.clone().unwrap_or_else(|| {
+        if product == "hermes-plugins" {
+            format!("{} pending", pending_plugins.len())
+        } else {
+            String::new()
+        }
+    });
+    let to = status
+        .latest
+        .clone()
+        .unwrap_or_else(|| pending_plugins.join(", "));
     let product_s = product.to_string();
     let app2 = app.clone();
     spawn_job_joined(
@@ -1909,7 +2052,7 @@ fn start_apply(app: AppHandle, product: &str) -> Result<(String, std::thread::Jo
                     pg.emit("step", "Installing the update (the gateway will restart)");
                     require_ok(pg, "hermes", &["update", "--yes"], None)?;
                     let now = hermes_install().map(|(_, l)| l).unwrap_or_default();
-                    Ok(format!("Hermes updated: {now}"))
+                    Ok(JobEnd::Done(format!("Hermes updated: {now}")))
                 }
                 "claude-code" => {
                     m.note = format!("Rollback runs claude install {from} --force.");
@@ -1920,14 +2063,14 @@ fn start_apply(app: AppHandle, product: &str) -> Result<(String, std::thread::Jo
                     );
                     require_ok(pg, "claude", &["update"], None)?;
                     let now = procs::version("claude").unwrap_or_default();
-                    Ok(format!("Claude Code updated: {now}"))
+                    Ok(JobEnd::Done(format!("Claude Code updated: {now}")))
                 }
                 "antigravity" => {
                     m.note = "The Antigravity CLI replaces itself. To go back, install the older release again from its GitHub releases.".into();
                     write_manifest(&mut m)?;
                     require_ok(pg, "agy", &["update"], None)?;
                     let now = procs::version("agy").unwrap_or_default();
-                    Ok(format!("Antigravity CLI updated: {now}"))
+                    Ok(JobEnd::Done(format!("Antigravity CLI updated: {now}")))
                 }
                 "qoder" => {
                     m.note = format!("Rollback reinstalls @qoder-ai/qodercli@{from} with npm.");
@@ -1941,7 +2084,7 @@ fn start_apply(app: AppHandle, product: &str) -> Result<(String, std::thread::Jo
                     let now = procs::version("qodercli")
                         .or_else(|| procs::version("qoder"))
                         .unwrap_or_default();
-                    Ok(format!("Qoder CLI updated: {now}"))
+                    Ok(JobEnd::Done(format!("Qoder CLI updated: {now}")))
                 }
                 "hermes-plugins" => {
                     m.note = "Plugins have no rollback here; Hermes keeps each plugin's previous commit in its own history.".into();
@@ -1949,7 +2092,10 @@ fn start_apply(app: AppHandle, product: &str) -> Result<(String, std::thread::Jo
                     // One stale plugin must not fail the whole product: if the bulk command
                     // fails, each pending plugin is tried alone and every failure is named.
                     match stream(pg, "hermes", &["plugins", "update"], None) {
-                        Ok((0, _)) => Ok(format!("Hermes plugins updated: {to}")),
+                        Ok((0, _)) => Ok(JobEnd::Plugin(PluginApplyResult {
+                            updated: pending_plugins,
+                            failed: Vec::new(),
+                        })),
                         Ok((code, _)) => {
                             pg.emit(
                                 "err",
@@ -1957,7 +2103,7 @@ fn start_apply(app: AppHandle, product: &str) -> Result<(String, std::thread::Jo
                                     "hermes plugins update exited {code}; retrying each plugin alone"
                                 ),
                             );
-                            let pending = procs::run_with_timeout(
+                            let still_pending = procs::run_with_timeout(
                                 "hermes",
                                 &["plugins", "check-updates", "--json"],
                                 None,
@@ -1967,26 +2113,23 @@ fn start_apply(app: AppHandle, product: &str) -> Result<(String, std::thread::Jo
                             .ok()
                             .and_then(|(_, out, _)| plugins_pending(&out))
                             .unwrap_or_default();
-                            if pending.is_empty() {
+                            if still_pending.is_empty() {
                                 bail!("hermes plugins update exited {code} and no pending plugin was named");
                             }
-                            let mut updated = Vec::new();
+                            let mut updated: Vec<String> = pending_plugins
+                                .iter()
+                                .filter(|n| !still_pending.contains(n))
+                                .cloned()
+                                .collect();
                             let mut failed = Vec::new();
-                            for name in &pending {
+                            for name in &still_pending {
                                 match stream(pg, "hermes", &["plugins", "update", name], None) {
                                     Ok((0, _)) => updated.push(name.clone()),
                                     Ok((c, _)) => failed.push(format!("{name} (exit {c})")),
                                     Err(e) => failed.push(format!("{name} ({e})")),
                                 }
                             }
-                            if updated.is_empty() {
-                                bail!("Every plugin update failed: {}", failed.join(", "));
-                            }
-                            let mut msg = format!("Hermes plugins updated: {}", updated.join(", "));
-                            if !failed.is_empty() {
-                                msg.push_str(&format!("; still failing: {}", failed.join(", ")));
-                            }
-                            Ok(msg)
+                            Ok(JobEnd::Plugin(PluginApplyResult { updated, failed }))
                         }
                         Err(e) => Err(e),
                     }
@@ -1999,7 +2142,7 @@ fn start_apply(app: AppHandle, product: &str) -> Result<(String, std::thread::Jo
                     let dir = write_manifest(&mut m)?;
                     pg.emit("ok", format!("Backup {} saved", m.id));
                     let path = install_studio_release(pg, &to, &dir.join("downloads"))?;
-                    install_and_restart(pg, &path, &app2)
+                    install_and_restart(pg, &path, &app2).map(JobEnd::Done)
                 }
             }
         },
@@ -2114,17 +2257,20 @@ pub fn rollback(app: AppHandle, backup_id: &str, approved: bool) -> Result<Strin
                     .clone()
                     .map(|s| format!(" To restore Hermes state too, run /snapshot restore {s} in a Hermes terminal."))
                     .unwrap_or_default();
-                Ok(format!(
+                Ok(JobEnd::Done(format!(
                     "Hermes code pinned to {}: {now}.{restore}",
                     &commit[..commit.len().min(12)]
-                ))
+                )))
             }
             "claude-code" => {
                 if parse_version(&m.from_version).is_none() {
                     bail!("Recorded version {} is not valid", m.from_version);
                 }
                 require_ok(pg, "claude", &["install", &m.from_version, "--force"], None)?;
-                Ok(format!("Claude Code reinstalled at {}", m.from_version))
+                Ok(JobEnd::Done(format!(
+                    "Claude Code reinstalled at {}",
+                    m.from_version
+                )))
             }
             "antigravity" => bail!(
                 "The Antigravity CLI replaces itself in place. Install the {} release again from its GitHub releases.",
@@ -2141,7 +2287,7 @@ pub fn rollback(app: AppHandle, backup_id: &str, approved: bool) -> Result<Strin
                     &m.from_version,
                     &PathBuf::from(&m.dir).join("downloads"),
                 )?;
-                install_and_restart(pg, &path, &app2)
+                install_and_restart(pg, &path, &app2).map(JobEnd::Done)
             }
         }
         },
@@ -2183,6 +2329,115 @@ mod tests {
         p.detail = "Could not reach GitHub: timeout".into();
         r.products.push(p);
         assert_eq!(next_check_secs(&r), 15 * 60);
+    }
+
+    #[test]
+    fn plugin_product_lists_each_plugin_with_its_own_versions() {
+        let detailed = r#"[{"name":"antigravity-oauth","update_available":true,"current_version":"1.2.0","latest_version":"1.3.0","needs_fixing":null},
+                            {"name":"claude-oauth","update_available":false,"installed_version":"2.0.0","remote_version":"2.0.0","needs_fixing":null},
+                            {"name":"broken","update_available":false,"needs_fixing":"min_hermes 0.24"}]"#;
+        let p = plugins_update(plugin_rows(detailed).unwrap());
+        assert_eq!(p.state, "available");
+        assert_eq!(p.current, None);
+        assert_eq!(p.latest, None);
+        assert_eq!(p.components.len(), 3);
+        assert_eq!(p.components[0].current.as_deref(), Some("1.2.0"));
+        assert_eq!(p.components[0].latest.as_deref(), Some("1.3.0"));
+        assert!(p.components[0].pending);
+        assert_eq!(p.components[1].current.as_deref(), Some("2.0.0"));
+        assert!(!p.components[1].pending);
+        assert!(p.components[2].pending);
+        let key = p.pending_key.clone().unwrap();
+        assert_eq!(
+            key,
+            "antigravity-oauth@1.2.0>1.3.0;broken@?>Needs a fix: min_hermes 0.24"
+        );
+        assert!(!key.contains("installed"));
+        let all_current = plugin_rows(
+            r#"[{"name":"a","update_available":false,"installed_version":"1.0.0","remote_version":"1.0.0","needs_fixing":null}]"#,
+        )
+        .unwrap();
+        let q = plugins_update(all_current);
+        assert_eq!(q.state, "up_to_date");
+        assert_eq!(q.current, None);
+        assert_eq!(q.latest, None);
+        assert_eq!(q.pending_key, None);
+        assert_eq!(q.components[0].current.as_deref(), Some("1.0.0"));
+        let changed = plugin_rows(
+            r#"[{"name":"antigravity-oauth","update_available":true,"current_version":"1.2.0","latest_version":"1.4.0","needs_fixing":null}]"#,
+        )
+        .unwrap();
+        assert_ne!(plugins_update(changed).pending_key, Some(key));
+    }
+
+    #[test]
+    fn plugin_apply_result_is_structured_and_partial_when_any_plugin_failed() {
+        let partial = PluginApplyResult {
+            updated: vec!["a".into()],
+            failed: vec!["b (exit 1)".into()],
+        };
+        assert!(!partial.complete());
+        assert_eq!(partial.state(), "partial");
+        assert!(partial.summary().contains("updated: a"));
+        assert!(partial.summary().contains("failed: b (exit 1)"));
+        assert_eq!(
+            serde_json::to_value(&partial).unwrap(),
+            serde_json::json!({"updated": ["a"], "failed": ["b (exit 1)"]})
+        );
+        let done = PluginApplyResult {
+            updated: vec!["a".into()],
+            failed: vec![],
+        };
+        assert_eq!(done.state(), "done");
+        assert!(done.complete());
+        let failed = PluginApplyResult {
+            updated: vec![],
+            failed: vec!["b".into()],
+        };
+        assert_eq!(failed.state(), "failed");
+        assert!(!failed.complete());
+    }
+
+    #[test]
+    fn a_partial_job_is_not_a_success_and_keeps_its_result() {
+        let mut g = JobRegistry::default();
+        g.start("j1", "hermes-plugins", "update.apply", 1).unwrap();
+        let value = serde_json::json!({"updated": ["a"], "failed": ["b"]});
+        let j = g
+            .finish_state(
+                "j1",
+                2,
+                "partial",
+                false,
+                "updated a; failed b",
+                Some(value.clone()),
+            )
+            .unwrap();
+        assert_eq!(j.state, "partial");
+        assert_eq!(j.ok, Some(false));
+        assert_eq!(j.result, Some(value));
+        assert!(g.running_for("hermes-plugins").is_none());
+    }
+
+    #[test]
+    fn a_plugin_skip_matches_the_pending_plugin_set() {
+        let c = kv_memory();
+        let rows = plugin_rows(
+            r#"[{"name":"a","update_available":true,"current_version":"1.0.0","latest_version":"2.0.0","needs_fixing":null}]"#,
+        )
+        .unwrap();
+        let mut p = plugins_update(rows);
+        decorate(&c, &mut p);
+        assert!(!p.skipped && p.alert);
+        assert_eq!(notification_body(&p), "Hermes plugins: Updates for a");
+        store::kv_set(
+            &c,
+            "update.skip.hermes-plugins",
+            p.pending_key.as_deref().unwrap(),
+        )
+        .unwrap();
+        decorate(&c, &mut p);
+        assert!(p.skipped && !p.alert);
     }
 
     #[test]

@@ -168,10 +168,19 @@ export function UpdatesProvider({ children }: { children: ReactNode }) {
 
   const skip = useCallback(
     async (p: ProductUpdate) => {
-      if (!p.latest) return;
-      await studio.updates.skip(p.product, p.latest).catch((e) => toast("error", errorText(e)));
+      const version = p.latest ?? p.pending_key;
+      if (!version) {
+        toast("error", `${p.label} has no pending version to skip. Check again first.`);
+        return;
+      }
+      try {
+        await studio.updates.skip(p.product, version);
+      } catch (e) {
+        toast("error", errorText(e));
+        return;
+      }
       setProducts((list) => list.map((x) => (x.product === p.product ? { ...x, skipped: true, alert: false } : x)));
-      toast("info", `${p.label} ${p.latest} skipped. You will be told about the next version.`);
+      toast("info", p.latest ? `${p.label} ${p.latest} skipped. You will be told about the next version.` : `${p.label} skipped. You will be told when the pending set changes.`);
     },
     [toast],
   );
@@ -208,7 +217,7 @@ export function UpdateBanner({ onOpen }: { onOpen: () => void }) {
   const u = useUpdates();
   const [hidden, setHidden] = useState<string>("");
   const first = u.alerts[0];
-  const key = u.alerts.map((a) => `${a.product}@${a.latest}`).join(",");
+  const key = u.alerts.map((a) => `${a.product}@${a.latest ?? a.pending_key ?? ""}`).join(",");
   if (!first || hidden === key) return null;
   const more = u.alerts.length - 1;
   return (
@@ -216,9 +225,9 @@ export function UpdateBanner({ onOpen }: { onOpen: () => void }) {
       <ArrowUpCircle className="size-4 shrink-0 text-emerald-300" />
       <div className="min-w-0 flex-1 truncate text-slate-200">
         <span className="font-semibold text-emerald-200">
-          {first.label} {first.latest}
+          {first.latest ? `${first.label} ${first.latest}` : first.label}
         </span>{" "}
-        is available (you have {first.current}).{" "}
+        {first.latest ? `is available (you have ${first.current ?? "an older version"}).` : "has pending updates."}{" "}
         <span className="text-slate-400">{first.changelog?.highlights[0] ?? first.detail}</span>
         {more > 0 && <span className="text-slate-400"> Plus {more} more.</span>}
       </div>
