@@ -38,6 +38,7 @@ export function Capabilities() {
   const toast = useToast();
   const guarded = useGuarded();
   const [idx, setIdx] = useState<CatalogIndex | null>(null);
+  const [idxErr, setIdxErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState("");
@@ -49,7 +50,9 @@ export function Capabilities() {
     setLoading(true);
     try {
       setIdx(await api.catalogIndex());
+      setIdxErr(null);
     } catch (e) {
+      setIdxErr(errorText(e));
       toast("error", errorText(e));
     } finally {
       setLoading(false);
@@ -81,12 +84,14 @@ export function Capabilities() {
 
   const [bridging, setBridging] = useState(false);
   const [packsVersion, setPacksVersion] = useState(0);
+  const [bridgeVersion, setBridgeVersion] = useState(0);
   async function bridge(r: CatalogRecord) {
     const dir = r.source_path.replace(/[\\/]SKILL\.md$/i, "");
     setBridging(true);
     try {
       const e = await guarded((a) => api.bridgeAdd(dir, r.source, a.approved));
       toast("ok", `${e.name} is bridged as ${e.folder} (${e.mode})`);
+      setBridgeVersion((v) => v + 1);
       await load();
     } catch (e) {
       if (!(e instanceof ApprovalDeclined)) toast("error", errorText(e));
@@ -140,7 +145,15 @@ export function Capabilities() {
           </div>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-          {!idx && (
+          {!idx && idxErr && (
+            <div className="mx-2 mt-4 flex flex-col items-center gap-2 rounded-lg bg-amber-500/[0.06] px-4 py-3 text-center text-label text-amber-200 ring-1 ring-amber-500/25">
+              <span>The catalog could not be read: {idxErr}</span>
+              <Button size="sm" onClick={() => void load()}>
+                Retry
+              </Button>
+            </div>
+          )}
+          {!idx && !idxErr && (
             <div className="mt-6 flex flex-col items-center gap-2 px-4 text-center text-label text-slate-500">
               <Loader2 className="size-4 animate-spin" />
               The first scan reads every folder once to hash it, which can take a couple of minutes. Later scans only reread folders that changed.
@@ -178,7 +191,7 @@ export function Capabilities() {
               <Packs onChange={() => setPacksVersion((v) => v + 1)} />
               <AgentPacksCard />
               <ExtensionRuntime refresh={packsVersion} />
-              <SkillBridge onChange={() => void load()} />
+              <SkillBridge onChange={() => void load()} refresh={bridgeVersion} />
               <Card className="p-4">
                 <div className="mb-2 text-xs font-semibold text-slate-300">Per store</div>
                 <table className="w-full text-label">
@@ -335,6 +348,7 @@ const SEVERITY_STYLE: Record<string, string> = {
 function Packs({ onChange }: { onChange: () => void }) {
   const toast = useToast();
   const [installed, setInstalled] = useState<InstalledPack[] | null>(null);
+  const [installedErr, setInstalledErr] = useState<string | null>(null);
   const [source, setSource] = useState("");
   const [pin, setPin] = useState("");
   const [checking, setChecking] = useState(false);
@@ -346,7 +360,9 @@ function Packs({ onChange }: { onChange: () => void }) {
   const load = useCallback(async () => {
     try {
       setInstalled(await api.capabilityInstalled());
+      setInstalledErr(null);
     } catch (e) {
+      setInstalledErr(errorText(e));
       toast("error", errorText(e));
     }
   }, [toast]);
@@ -532,6 +548,15 @@ function Packs({ onChange }: { onChange: () => void }) {
 
       <div>
         <div className="mb-1 text-label font-medium text-slate-400">Installed ({installed?.length ?? 0})</div>
+        {installedErr && (
+          <div className="mb-1 flex items-center justify-between gap-2 rounded-md bg-amber-500/[0.06] px-2.5 py-1.5 text-label text-amber-200 ring-1 ring-amber-500/25">
+            <span>{installed === null ? "Installed packs could not be read" : "Refresh failed"}: {installedErr}</span>
+            <Button size="sm" variant="ghost" onClick={() => void load()}>
+              Retry
+            </Button>
+          </div>
+        )}
+        {installed === null && !installedErr && <div className="text-label text-slate-600">Reading installed packs...</div>}
         {installed?.length === 0 && <div className="text-label text-slate-600">No packs yet.</div>}
         <ul className="space-y-1">
           {installed?.map((p) => (
@@ -586,6 +611,7 @@ function ExtensionRuntime({ refresh }: { refresh: number }) {
   const toast = useToast();
   const guarded = useGuarded();
   const [packs, setPacks] = useState<InstalledPack[] | null>(null);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
   const [runs, setRuns] = useState<ExtensionAuditEntry[]>([]);
   const [worktree, setWorktree] = useState<Record<string, string>>({});
   const [args, setArgs] = useState<Record<string, string>>({});
@@ -599,7 +625,9 @@ function ExtensionRuntime({ refresh }: { refresh: number }) {
       const [all, audit] = await Promise.all([api.capabilityInstalled(), api.extensionListRuns(30)]);
       setPacks(all.filter((p) => EXEC_KINDS.includes(p.entry.kind)));
       setRuns(audit);
+      setLoadErr(null);
     } catch (e) {
+      setLoadErr(errorText(e));
       toast("error", errorText(e));
     }
   }, [toast]);
@@ -649,6 +677,15 @@ function ExtensionRuntime({ refresh }: { refresh: number }) {
           Hooks, command packs and MCP bundles from official or verified packs, only within what you granted. A run starts with no credentials in its environment, in the worktree you name or an empty sandbox, and is stopped at its timeout. Each run asks first (capability.run).
         </div>
       </div>
+      {loadErr && (
+        <div className="flex items-center justify-between gap-2 rounded-md bg-amber-500/[0.06] px-2.5 py-1.5 text-label text-amber-200 ring-1 ring-amber-500/25">
+          <span>{packs === null ? "Installed packs could not be read" : "Refresh failed"}: {loadErr}</span>
+          <Button size="sm" variant="ghost" onClick={() => void load()}>
+            Retry
+          </Button>
+        </div>
+      )}
+      {packs === null && !loadErr && <div className="text-label text-slate-600">Reading installed packs...</div>}
       {packs?.length === 0 && <div className="text-label text-slate-600">No hook, command or MCP bundle packs installed. Install one above, for example examples/capabilities/hooks/commit-lint.</div>}
       <ul className="space-y-1.5">
         {packs?.map((p) => {
@@ -734,7 +771,7 @@ function ExtensionRuntime({ refresh }: { refresh: number }) {
           Audit ({runs.length})
           <Button size="sm" variant="ghost" onClick={() => void load()} title="Refresh" icon={<RefreshCw className="size-3" />} />
         </div>
-        {runs.length === 0 && <div className="text-label text-slate-600">No runs, registrations or refusals yet.</div>}
+        {runs.length === 0 && !loadErr && <div className="text-label text-slate-600">No runs, registrations or refusals yet.</div>}
         <ul className="space-y-0.5">
           {runs.map((r) => (
             <li key={r.id} className="text-label">
@@ -753,10 +790,11 @@ function ExtensionRuntime({ refresh }: { refresh: number }) {
  * The skill bridge: skills from Qoder, Claude Code or other folders made readable to Hermes
  * through one folder Studio manages, with provenance kept by Studio and the sources untouched.
  */
-function SkillBridge({ onChange }: { onChange: () => void }) {
+function SkillBridge({ onChange, refresh }: { onChange: () => void; refresh: number }) {
   const toast = useToast();
   const guarded = useGuarded();
   const [rows, setRows] = useState<BridgeStatus[] | null>(null);
+  const [rowsError, setRowsError] = useState<string | null>(null);
   const [cfg, setCfg] = useState<BridgeConfig | null>(null);
   const [cfgError, setCfgError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -764,7 +802,9 @@ function SkillBridge({ onChange }: { onChange: () => void }) {
   const load = useCallback(async () => {
     try {
       setRows(await api.bridgeStatus());
+      setRowsError(null);
     } catch (e) {
+      setRowsError(errorText(e));
       toast("error", errorText(e));
     }
     try {
@@ -777,7 +817,7 @@ function SkillBridge({ onChange }: { onChange: () => void }) {
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, refresh]);
 
   async function setConfig(enable: boolean) {
     setBusy("config");
@@ -840,7 +880,16 @@ function SkillBridge({ onChange }: { onChange: () => void }) {
           <Loader2 className="size-3.5 animate-spin text-slate-500" />
         )}
       </div>
+      {rowsError && (
+        <div className="flex items-center justify-between gap-2 rounded-md bg-amber-500/[0.06] px-2.5 py-1.5 text-label text-amber-200 ring-1 ring-amber-500/25">
+          <span>{rows === null ? "Bridged skills could not be read" : "Refresh failed"}: {rowsError}</span>
+          <Button size="sm" variant="ghost" onClick={() => void load()}>
+            Retry
+          </Button>
+        </div>
+      )}
       <ul className="space-y-1">
+        {rows === null && !rowsError && <li className="text-label text-slate-600">Reading bridged skills...</li>}
         {rows?.length === 0 && <li className="text-label text-slate-600">Nothing bridged yet.</li>}
         {rows?.map((r) => (
           <li key={r.entry.folder} className="flex items-center gap-2 rounded-md bg-canvas/60 px-2.5 py-1.5 text-label">
