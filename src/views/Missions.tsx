@@ -764,6 +764,14 @@ placeholder="What should the agent do? One clear outcome."
                   {m.budget_usd > 0 ? ` / $${m.budget_usd.toFixed(2)}` : ""}
                 </span>
               )}
+              {m.usage && m.usage.total_tokens > 0 && (
+                <span
+                  className="shrink-0 text-2xs text-slate-500"
+                  title={`${m.usage.input_tokens.toLocaleString()} input, ${m.usage.output_tokens.toLocaleString()} output (${m.usage.thinking_tokens.toLocaleString()} thinking), ${m.usage.cache_read_tokens.toLocaleString()} cache read`}
+                >
+                  {m.usage.total_tokens.toLocaleString()} tokens
+                </span>
+              )}
               <div className="ml-auto flex shrink-0 gap-1">
                 {m.status === "blocked" && (
                   <>

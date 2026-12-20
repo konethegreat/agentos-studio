@@ -44,6 +44,8 @@ pub struct Timeline {
     pub asks: usize,
     pub total_cost_usd: f64,
     pub duration_s: i64,
+    /// Token counts of the mission's Antigravity worker runs, when any were recorded.
+    pub usage: Option<crate::usage::MissionUsage>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -453,6 +455,7 @@ pub fn mission(v: &Vault, id: &str) -> Result<Timeline> {
         agents: agents.into_iter().collect(),
         total_cost_usd,
         steps,
+        usage: crate::usage::mission_usage(&m.id),
         mission: m,
     })
 }
@@ -557,6 +560,13 @@ pr_url: {pr}
         asks = tl.asks,
         steps = tl.steps.len(),
     );
+    if let Some(u) = &tl.usage {
+        out.push_str(&format!(
+            "- Tokens: {} input, {} output ({} thinking), {} cache read, {} total
+",
+            u.input_tokens, u.output_tokens, u.thinking_tokens, u.cache_read_tokens, u.total_tokens
+        ));
+    }
     if let (Some(rv), Some(verdict)) = (&m.reviewer, &m.review_verdict) {
         out.push_str(&format!(
             "- Review: {verdict} by {rv}
@@ -702,6 +712,7 @@ mod tests {
             asks: 0,
             total_cost_usd: 0.12,
             duration_s: 42,
+            usage: None,
         };
         let md = format_markdown(&tl);
         assert!(md.contains("## Prompt & Acceptance"));
@@ -716,6 +727,37 @@ mod tests {
         assert!(md.contains("- Pull request: https://github.com/o/r/pull/5"));
         assert!(md.contains("the export itself omits nothing"));
         assert!(!md.contains("secretvalue1234567890"));
+    }
+
+    #[test]
+    fn format_markdown_lists_token_usage() {
+        let tl = Timeline {
+            mission: Mission {
+                id: "M-098".into(),
+                repo: "r".into(),
+                goal: "Ship it".into(),
+                acceptance: "Green".into(),
+                ..Default::default()
+            },
+            steps: Vec::new(),
+            agents: Vec::new(),
+            handoffs: 0,
+            asks: 0,
+            total_cost_usd: 0.0,
+            duration_s: 0,
+            usage: Some(crate::usage::MissionUsage {
+                input_tokens: 100,
+                output_tokens: 20,
+                thinking_tokens: 4,
+                cache_read_tokens: 50,
+                total_tokens: 120,
+                at: 1_800_000_000,
+            }),
+        };
+        let md = format_markdown(&tl);
+        assert!(
+            md.contains("- Tokens: 100 input, 20 output (4 thinking), 50 cache read, 120 total")
+        );
     }
 
     #[test]
@@ -759,6 +801,7 @@ mod tests {
             asks: 0,
             total_cost_usd: 0.0,
             duration_s: 0,
+            usage: None,
         };
         let rel = export_timeline(&v, &tl).unwrap();
         assert_eq!(rel, "04_Agent_Engine/runs/M-100.md");

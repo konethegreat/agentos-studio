@@ -960,6 +960,7 @@ pub fn spawn_worker(
         }));
     }
     let (tid, agent_s) = (task_id.to_string(), agent.to_string());
+    let log_path = log_path.clone();
     tauri::async_runtime::spawn(async move {
         let status = child.wait().await;
         for r in readers {
@@ -1035,6 +1036,23 @@ pub fn spawn_worker(
                 summary: &summary,
                 ..Default::default()
             });
+        }
+        // Token counts of an Antigravity run live in the `result` event of its worker log. The
+        // task may already be completed here, so read its body even when it is no longer open.
+        if agent_s == "antigravity" {
+            if let Ok(text) = std::fs::read_to_string(&log_path) {
+                if let Some(run) = crate::usage::agy_usage_from_log(&text) {
+                    let mid = mission_id.clone().or_else(|| {
+                        vault
+                            .get_task(&tid)
+                            .ok()
+                            .and_then(|(t, _)| mission_from_body(&t.body))
+                    });
+                    if let Some(mid) = mid {
+                        let _ = crate::usage::record_mission_usage(&mid, &run);
+                    }
+                }
+            }
         }
         let _ = app.emit(EV_WORKER, json!({"task_id": tid, "stream": "exit", "line": note, "code": code, "at": crate::vault::now()}));
     });

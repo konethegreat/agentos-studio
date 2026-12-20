@@ -169,6 +169,13 @@ export function Timeline() {
                   </span>
                   <span>{span(tl.duration_s)}</span>
                   <span>metered ${tl.total_cost_usd.toFixed(2)}</span>
+                  {tl.usage && tl.usage.total_tokens > 0 && (
+                    <span
+                      title={`${tl.usage.input_tokens.toLocaleString()} input, ${tl.usage.output_tokens.toLocaleString()} output (${tl.usage.thinking_tokens.toLocaleString()} thinking), ${tl.usage.cache_read_tokens.toLocaleString()} cache read`}
+                    >
+                      {tl.usage.total_tokens.toLocaleString()} tokens
+                    </span>
+                  )}
                   <span>{tl.mission.status}</span>
                   {tl.mission.pr_url && (
                     <a className="flex items-center gap-1 text-sky-300 hover:underline" href={tl.mission.pr_url} target="_blank" rel="noreferrer">
