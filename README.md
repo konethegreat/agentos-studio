@@ -731,9 +731,11 @@ each registered agent has its own hub identity.
   folder in Documents, or `AGENTOS_VAULT` when set), saves it as your vault and continues. Claude
   Code, Qoder, Antigravity and Notion are optional rows: when an agent is not installed its rows
   say so and never count against the Setup health.
-- **Diagnostics** (sidebar) shows every check with its duration, the boot log, the crash log, and a
-  **Re-run checks** button. Panics are written to `logs/crash.log` with a backtrace, and the next
-  launch surfaces them, so nothing dies silently.
+- **Diagnostics** (sidebar) opens with a **System checks** card listing the same live failing checks
+  behind the top-bar attention chip, with a **Fix in Setup** button and **Re-check**. Below it are
+  every startup check with its duration, the boot log, the crash log, and a **Re-run checks** button.
+  Panics are written to `logs/crash.log` with a backtrace, and the next launch surfaces them, so
+  nothing dies silently.
 - **One instance only:** launching again focuses the window you already have instead of starting a
   second copy of the app and all its background work.
 
