@@ -173,7 +173,7 @@ export function PublicApis() {
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-        {loading && <Loader2 className="mx-auto mt-8 size-5 animate-spin text-slate-500" />}
+        {loading && !catalog && <Loader2 className="mx-auto mt-8 size-5 animate-spin text-slate-500" />}
         {!loading && error && !catalog && (
           <Card className="mx-auto max-w-2xl p-5">
             <div className="mb-1 flex items-center gap-2 text-sm font-semibold text-slate-100">
@@ -186,15 +186,15 @@ export function PublicApis() {
           </Card>
         )}
         {!loading && error && catalog && (
-          <div className="mx-auto mb-3 max-w-5xl rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-small text-amber-200">
-            Refresh failed: {error}. Showing the cached catalog.
+          <div className="mx-auto mb-3 flex max-w-5xl items-center justify-between gap-3 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-small text-amber-200">
+            <span>Refresh failed: {error}. Showing the cached catalog.</span>
+            <Button size="sm" variant="ghost" onClick={() => void load(true)}>Retry</Button>
           </div>
         )}
         {!loading && shown.length === 0 && (!error || catalog) && (
           <Empty icon={<Database className="size-5" />} title="No APIs match" hint="Clear the filters or search a different word." />
         )}
-        {!loading && shown.length > 0 && (
-          <div className="mx-auto max-w-5xl space-y-1.5">
+        {!loading && shown.length > 0 && (          <div className="mx-auto max-w-5xl space-y-1.5">
             {shown.slice(0, SHOWN).map((e) => (
               <div key={`${e.category}:${e.link}`} className="flex items-start gap-3 rounded-lg border border-line bg-card px-3 py-2.5">
                 <div className="min-w-0 flex-1">
