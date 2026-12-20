@@ -272,6 +272,9 @@ export function Today({ target = null }: { target?: RecordTarget | null }) {
                 <OrchStat label="Blocked" value={orch?.blocked ?? 0} tone={orch && orch.blocked > 0 ? "text-amber-300" : "text-slate-200"} />
                 <OrchStat label="Answered today" value={orch?.auto_answered_today ?? 0} tone="text-emerald-300" />
               </div>
+              {orch?.last_pass?.error && (
+                <div className="text-small text-amber-300">Last orchestrator pass failed: {orch.last_pass.error}</div>
+              )}
               {orch && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line pt-3 text-small text-slate-300">
                   <Archive className="size-3.5 text-slate-500" />
@@ -319,6 +322,11 @@ export function Today({ target = null }: { target?: RecordTarget | null }) {
                 </div>
               )}
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-label text-slate-500">
+                {orch?.last_pass && (
+                  <span title="The orchestrator pass runs once a minute while Studio is open">
+                    Orchestrator pass {at(orch.last_pass.at)}
+                  </span>
+                )}
                 <span title="Digest slots run by the scheduler">Digest {digestTimes || "not set"}</span>
                 <span title="Studio checks every tool at start and every 3 hours">
                   Studio check {updates.checkedAt ? new Date(updates.checkedAt * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : "not yet"}

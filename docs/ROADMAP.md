@@ -98,6 +98,10 @@ phase before it, so nothing is scheduled that cannot be built yet.
   `orchestrator.stuck.<id>`), then the question is left open for the owner or deadline. Before this,
   the orchestrator answered with the safe answer, which stopped the mission and failed its goal,
   while earlier retry loops repeated the same failing agent nine times.
+- **Pass visibility.** Every `orchestrator::pass`, including a disabled or paused one, records
+  its time, routed, answered, retried, blocked and archived counts and any error in kv
+  `orchestrator.last_pass`. `orchestrator_status` carries it, and Today shows when the last pass
+  ran and prints a failed pass in amber.
 
 ## 2.6.0: the orchestrator, the reports feed and a fixed update path (shipped)
 

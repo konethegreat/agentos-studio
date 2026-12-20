@@ -136,6 +136,17 @@ export interface OrchestratorStatus {
   archive_idle_hours: number;
   archive_keep_per_repo: number;
   archived_today: number;
+  last_pass: OrchestratorLastPass | null;
+}
+
+export interface OrchestratorLastPass {
+  at: number;
+  routed: number;
+  answered: number;
+  retried: number;
+  blocked: number;
+  archived: number;
+  error: string | null;
 }
 
 export interface FleetReport {

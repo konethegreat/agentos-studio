@@ -1,12 +1,40 @@
 //! The orchestrator: one pass a minute that routes work, answers routine recoveries and
 //! unsticks missions, so the fleet keeps moving without the owner.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::missions::{self, Mission};
 use crate::{agent_limits, auto_archive, bus, escalation, goals, pause, reports, store, stuck};
 
 const ENABLED: &str = "orchestrator.enabled";
+const LAST_PASS: &str = "orchestrator.last_pass";
+
+/// What the last orchestrator pass did, written to kv so Today can show the loop is alive and
+/// whether it failed. Counts are only the items actioned on that pass.
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LastPass {
+    pub at: i64,
+    pub routed: usize,
+    pub answered: usize,
+    pub retried: usize,
+    pub blocked: usize,
+    pub archived: usize,
+    pub error: Option<String>,
+}
+
+impl LastPass {
+    fn from_report(report: &PassReport, now: i64) -> Self {
+        Self {
+            at: now,
+            routed: report.routed.len(),
+            answered: report.answered.len(),
+            retried: report.retried.len(),
+            blocked: report.blocked.len(),
+            archived: report.archived.len(),
+            error: report.error.clone(),
+        }
+    }
+}
 
 /// Stuck questions the orchestrator answers for one mission. Two reroutes give the work two more
 /// shots on another executor; after that the question stays open for the owner or the deadline.
@@ -74,6 +102,7 @@ pub struct Status {
     pub archive_idle_hours: u32,
     pub archive_keep_per_repo: usize,
     pub archived_today: i64,
+    pub last_pass: Option<LastPass>,
 }
 
 /// On unless the owner turned it off.
@@ -231,8 +260,32 @@ fn answer_stuck(e: &escalation::Escalation) -> anyhow::Result<Option<escalation:
 }
 
 /// One pass. Answers routine questions, routes work, unsticks untracked missions and prunes
-/// the report feed. Failures are collected rather than raised: the next pass retries.
+/// the report feed. Failures are collected rather than raised: the next pass retries. Every call
+/// records when it ran and what it did in kv `orchestrator.last_pass`, including disabled or
+/// paused passes, so the status never hides whether the loop is alive.
 pub fn pass() -> PassReport {
+    let now = store::now();
+    let out = pass_now(now);
+    record_pass(&out, now);
+    out
+}
+
+fn record_pass(report: &PassReport, now: i64) {
+    if let Ok(json) = serde_json::to_string(&LastPass::from_report(report, now)) {
+        if let Ok(c) = store::open() {
+            let _ = store::kv_set(&c, LAST_PASS, &json);
+        }
+    }
+}
+
+fn last_pass() -> Option<LastPass> {
+    store::open()
+        .ok()
+        .and_then(|c| store::kv_get(&c, LAST_PASS).ok().flatten())
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+}
+
+fn pass_now(now: i64) -> PassReport {
     let mut out = PassReport {
         enabled: enabled(),
         paused: pause::paused(),
@@ -241,7 +294,6 @@ pub fn pass() -> PassReport {
     if !out.enabled || out.paused {
         return out;
     }
-    let now = store::now();
     if let Ok(open) = escalation::open_list() {
         for e in open {
             if !escalation_goal_active(&e) {
@@ -384,6 +436,7 @@ pub fn status() -> Status {
         archive_idle_hours: archive.idle_hours,
         archive_keep_per_repo: archive.keep_per_repo,
         archived_today: reports::count_kind_since("chat.archived", start).unwrap_or(0),
+        last_pass: last_pass(),
     }
 }
 
@@ -781,6 +834,33 @@ mod tests {
         let out = pass();
         assert!(!out.answered.contains(&e.id));
         assert_eq!(escalation::get(&e.id).unwrap().unwrap().status, "open");
+        store::set_test_db(None);
+    }
+
+    #[test]
+    fn a_pass_records_when_it_ran_and_what_it_did() {
+        let _g = store::test_env_lock();
+        let d = tempfile::TempDir::new().unwrap();
+        store::set_test_db(Some(d.path().join("studio.db")));
+        assert_eq!(status().last_pass, None, "no pass has run yet");
+        let out = pass();
+        let last = status().last_pass.expect("the pass left a record");
+        assert!(last.at > 0);
+        assert_eq!(last.routed, out.routed.len());
+        assert_eq!(last.answered, out.answered.len());
+        assert_eq!(last.retried, out.retried.len());
+        assert_eq!(last.blocked, out.blocked.len());
+        assert_eq!(last.archived, out.archived.len());
+        assert_eq!(last.error, out.error);
+        let first_at = last.at;
+        // A disabled pass is still recorded, so the status shows the loop itself is alive.
+        set_enabled(false);
+        let off = pass();
+        assert!(!off.enabled);
+        let last = status().last_pass.expect("the disabled pass left a record");
+        assert!(last.at >= first_at);
+        assert_eq!(last.routed, 0);
+        set_enabled(true);
         store::set_test_db(None);
     }
 
