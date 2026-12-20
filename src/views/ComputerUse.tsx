@@ -13,13 +13,23 @@ export function ComputerUse() {
   const guarded = useGuarded();
   const cli = useCli();
   const [status, setStatus] = useState<ComputerUseStatus | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
   const [acts, setActs] = useState<ComputerAction[] | null>(null);
   const [actsError, setActsError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [shot, setShot] = useState<{ path: string; url: string | null; error?: string } | null>(null);
 
   const load = useCallback(() => {
-    void studio.computer.status().then(setStatus).catch((e) => toast("error", errorText(e)));
+    void studio.computer
+      .status()
+      .then((s) => {
+        setStatus(s);
+        setStatusError(null);
+      })
+      .catch((e) => {
+        setStatusError(errorText(e));
+        toast("error", errorText(e));
+      });
     setActsError(null);
     void studio.computer.activity(80).then(setActs).catch((e) => {
       setActs(null);
@@ -68,9 +78,18 @@ export function ComputerUse() {
       </div>
 
       <Card className="mb-4 p-5">
-        {!status && <Loader2 className="size-4 animate-spin text-slate-500" />}
+        {statusError && (
+          <div className="flex flex-wrap items-center gap-3 text-small text-amber-200">
+            <AlertTriangle className="size-4 shrink-0 text-amber-300" />
+            <span className="min-w-0 flex-1">Computer use status could not be read: {statusError}</span>
+            <Button size="sm" onClick={load}>
+              Retry
+            </Button>
+          </div>
+        )}
+        {!status && !statusError && <Loader2 className="size-4 animate-spin text-slate-500" />}
         {status && (
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-3 text-small">
+          <div className={`flex flex-wrap items-center gap-x-6 gap-y-3 text-small ${statusError ? "mt-3" : ""}`}>
             <div className="flex items-center gap-2">
               <span className="text-slate-400">Toolset</span>
               {enabled === null ? (
