@@ -14,15 +14,23 @@ type Catalog = { id: string; label: string; models: string[] }[];
  *  per-folder default model. Every change runs a Hermes command or writes Studio's own store. */
 export function ModelLayer() {
   const [catalog, setCatalog] = useState<Catalog>([]);
-  useEffect(() => {
+  const [catalogErr, setCatalogErr] = useState<string | null>(null);
+  const loadCatalog = useCallback(() => {
     void api
       .modelCatalog()
-      .then((c) => setCatalog(c.providers))
-      .catch(() => undefined);
+      .then((c) => {
+        setCatalog(c.providers);
+        setCatalogErr(null);
+      })
+      .catch((e) => setCatalogErr(errorText(e)));
   }, []);
+  useEffect(() => {
+    loadCatalog();
+  }, [loadCatalog]);
   return (
     <div className="mt-6 space-y-4">
       <h2 className="text-sm font-semibold text-slate-100">Model layer</h2>
+      {catalogErr && <LoadError message={`The provider catalog could not be read: ${catalogErr}`} onRetry={loadCatalog} />}
       <CatalogChanges />
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <FallbackCard catalog={catalog} />
@@ -32,6 +40,17 @@ export function ModelLayer() {
         <MoaCard />
         <ScorecardsCard />
       </div>
+    </div>
+  );
+}
+
+function LoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-lg bg-amber-500/[0.06] px-3 py-2 text-small text-amber-200 ring-1 ring-amber-500/25">
+      <span>{message}</span>
+      <Button size="sm" variant="ghost" onClick={onRetry}>
+        Retry
+      </Button>
     </div>
   );
 }
@@ -78,10 +97,21 @@ function FallbackCard({ catalog }: { catalog: Catalog }) {
   const toast = useToast();
   const guarded = useGuarded();
   const [chain, setChain] = useState<Route[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
   const [draft, setDraft] = useState({ provider: "", model: "" });
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => {
-    void studio.models.fallbackChain().then(setChain).catch((e) => toast("error", errorText(e)));
+    void studio.models
+      .fallbackChain()
+      .then((c) => {
+        setChain(c);
+        setErr(null);
+      })
+      .catch((e) => {
+        const m = errorText(e);
+        setErr(m);
+        toast("error", m);
+      });
   }, [toast]);
   useEffect(() => {
     load();
@@ -107,7 +137,8 @@ function FallbackCard({ catalog }: { catalog: Catalog }) {
   };
   return (
     <Section icon={<RouteIcon className="size-4 text-emerald-300" />} title="Fallback chain" hint="Tried in order when the main model is rate-limited, overloaded or unreachable. Saved to fallback_providers with hermes config set. A metered fallback costs money when it is used.">
-      {!chain && <Loader2 className="size-4 animate-spin text-slate-500" />}
+      {err && <LoadError message={chain ? "Refresh failed; showing the last loaded chain" : `Could not load the fallback chain: ${err}`} onRetry={load} />}
+      {!chain && !err && <Loader2 className="size-4 animate-spin text-slate-500" />}
       {chain?.length === 0 && <p className="mb-2 text-small text-slate-500">No fallback: if the main model fails, the turn fails.</p>}
       {chain && chain.length > 0 && (
         <ol className="mb-3 divide-y divide-line rounded-lg ring-1 ring-line">
@@ -148,9 +179,20 @@ function FallbackCard({ catalog }: { catalog: Catalog }) {
 function FolderDefaultsCard({ catalog }: { catalog: Catalog }) {
   const toast = useToast();
   const [list, setList] = useState<FolderModel[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
   const [draft, setDraft] = useState({ folder: "", provider: "", model: "" });
   const load = useCallback(() => {
-    void studio.models.folderModels().then(setList).catch((e) => toast("error", errorText(e)));
+    void studio.models
+      .folderModels()
+      .then((l) => {
+        setList(l);
+        setErr(null);
+      })
+      .catch((e) => {
+        const m = errorText(e);
+        setErr(m);
+        toast("error", m);
+      });
   }, [toast]);
   useEffect(() => {
     load();
@@ -165,6 +207,8 @@ function FolderDefaultsCard({ catalog }: { catalog: Catalog }) {
   }
   return (
     <Section icon={<FolderOpen className="size-4 text-emerald-300" />} title="Folder defaults" hint="A new Hermes chat in this folder, or any folder inside it, starts on this model. The deepest matching folder wins; existing chats keep their model.">
+      {err && <LoadError message={list ? "Refresh failed; showing the last loaded folder defaults" : `Could not load folder defaults: ${err}`} onRetry={load} />}
+      {!list && !err && <Loader2 className="mb-2 size-4 animate-spin text-slate-500" />}
       {list && list.length > 0 && (
         <ul className="mb-3 divide-y divide-line rounded-lg ring-1 ring-line">
           {list.map((f, i) => (
@@ -217,9 +261,20 @@ function CredentialsCard() {
   const guarded = useGuarded();
   const cli = useCli();
   const [creds, setCreds] = useState<Credential[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const load = useCallback(() => {
-    void studio.models.credentials().then(setCreds).catch((e) => toast("error", errorText(e)));
+    void studio.models
+      .credentials()
+      .then((c) => {
+        setCreds(c);
+        setErr(null);
+      })
+      .catch((e) => {
+        const m = errorText(e);
+        setErr(m);
+        toast("error", m);
+      });
   }, [toast]);
   useEffect(() => {
     load();
@@ -248,7 +303,8 @@ function CredentialsCard() {
         </Button>
       }
     >
-      {!creds && <Loader2 className="size-4 animate-spin text-slate-500" />}
+      {err && <LoadError message={creds ? "Refresh failed; showing the last loaded credentials" : `Could not load credential pools: ${err}`} onRetry={load} />}
+      {!creds && !err && <Loader2 className="size-4 animate-spin text-slate-500" />}
       {creds?.length === 0 && <p className="text-small text-slate-500">No pooled credentials.</p>}
       {providers.map((p) => {
         const list = (creds ?? []).filter((c) => c.provider === p).sort((a, b) => a.priority - b.priority);
@@ -280,9 +336,20 @@ function CredentialsCard() {
 function ScorecardsCard() {
   const toast = useToast();
   const [cards, setCards] = useState<Awaited<ReturnType<typeof api.routerScorecards>> | null>(null);
+  const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const load = useCallback(() => {
-    void api.routerScorecards().then(setCards).catch((e) => toast("error", errorText(e)));
+    void api
+      .routerScorecards()
+      .then((c) => {
+        setCards(c);
+        setErr(null);
+      })
+      .catch((e) => {
+        const m = errorText(e);
+        setErr(m);
+        toast("error", m);
+      });
   }, [toast]);
   useEffect(() => {
     load();
@@ -309,7 +376,8 @@ function ScorecardsCard() {
       hint="Approval rate and cost from real missions, gated by evaluation replays. A default moves only after 3 improving eval replays beat the original run, never silently."
       actions={<Button size="sm" variant="ghost" icon={<RotateCcw className="size-3.5" />} onClick={load} aria-label="Reload scorecards" />}
     >
-      {!cards && <Loader2 className="size-4 animate-spin text-slate-500" />}
+      {err && <LoadError message={cards ? "Refresh failed; showing the last loaded scorecards" : `Could not load model scorecards: ${err}`} onRetry={load} />}
+      {!cards && !err && <Loader2 className="size-4 animate-spin text-slate-500" />}
       {cards?.length === 0 && <p className="text-small text-slate-500">No decided missions yet.</p>}
       {cards && cards.length > 0 && (
         <ul className="divide-y divide-line rounded-lg ring-1 ring-line">
@@ -343,8 +411,19 @@ function MoaCard() {
   const toast = useToast();
   const cli = useCli();
   const [moa, setMoa] = useState<Moa | null>(null);
+  const [err, setErr] = useState<string | null>(null);
   const load = useCallback(() => {
-    void studio.models.moa().then(setMoa).catch((e) => toast("error", errorText(e)));
+    void studio.models
+      .moa()
+      .then((m) => {
+        setMoa(m);
+        setErr(null);
+      })
+      .catch((e) => {
+        const m = errorText(e);
+        setErr(m);
+        toast("error", m);
+      });
   }, [toast]);
   useEffect(() => {
     load();
@@ -369,7 +448,8 @@ function MoaCard() {
         </Button>
       }
     >
-      {!moa && <Loader2 className="size-4 animate-spin text-slate-500" />}
+      {err && <LoadError message={moa ? "Refresh failed; showing the last loaded mixture presets" : `Could not load mixture of agents: ${err}`} onRetry={load} />}
+      {!moa && !err && <Loader2 className="size-4 animate-spin text-slate-500" />}
       {moa && (
         <>
           <p className="mb-2 text-small text-slate-400">Active: {moa.active_preset || "off"}</p>
@@ -447,10 +527,21 @@ function CatalogChanges() {
 function AliasesCard({ catalog }: { catalog: Catalog }) {
   const toast = useToast();
   const [list, setList] = useState<ModelAlias[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
   const [draft, setDraft] = useState({ name: "", provider: "", model: "", baseUrl: "" });
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => {
-    void studio.models.aliases().then(setList).catch((e) => toast("error", errorText(e)));
+    void studio.models
+      .aliases()
+      .then((l) => {
+        setList(l);
+        setErr(null);
+      })
+      .catch((e) => {
+        const m = errorText(e);
+        setErr(m);
+        toast("error", m);
+      });
   }, [toast]);
   useEffect(() => {
     load();
@@ -469,6 +560,8 @@ function AliasesCard({ catalog }: { catalog: Catalog }) {
   }
   return (
     <Section icon={<AtSign className="size-4 text-emerald-300" />} title="Model aliases" hint="Short names for a model and provider: hermes chat -m fast, /model fast, or a mission pin. Saved to model_aliases with hermes config set. A base URL is only for endpoints outside the catalog (a local server); keys for those stay in Hermes and are never shown here.">
+      {err && <LoadError message={list ? "Refresh failed; showing the last loaded aliases" : `Could not load model aliases: ${err}`} onRetry={load} />}
+      {!list && !err && <Loader2 className="mb-2 size-4 animate-spin text-slate-500" />}
       {list && list.length > 0 && (
         <ul className="mb-3 divide-y divide-line rounded-lg ring-1 ring-line">
           {list.map((a) => (
