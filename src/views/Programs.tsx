@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Boxes, CheckCircle2, ChevronDown, ChevronRight, Download, Layers, Pause, Pin, PinOff, Play, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { Boxes, CheckCircle2, ChevronDown, ChevronRight, Download, Layers, Loader2, Pause, Pin, PinOff, Play, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { api, errorText, type AutonomyLevel, type GoalCheck, type NewProgram, type ProgramMemory, type ProgramView, type Project } from "../lib/api";
 import { Badge, Button, Card, Empty, inputClass } from "../components/ui";
 import { useToast } from "../components/Toasts";
@@ -9,6 +9,7 @@ const STATUS_STYLE: Record<string, string> = {
   planning: "bg-slate-500/10 text-slate-300 ring-slate-500/25",
   awaiting: "bg-amber-500/10 text-amber-300 ring-amber-500/25",
   running: "bg-sky-500/10 text-sky-300 ring-sky-500/25",
+  verifying: "bg-violet-500/10 text-violet-300 ring-violet-500/25",
   paused: "bg-orange-500/10 text-orange-300 ring-orange-500/25",
   done: "bg-emerald-500/10 text-emerald-300 ring-emerald-500/25",
   failed: "bg-red-500/10 text-red-300 ring-red-500/25",
@@ -51,6 +52,7 @@ export function Programs({ target = null }: { target?: RecordTarget | null }) {
   const toast = useToast();
   const source = useRecordTarget(target, api.programDetail);
   const [rows, setRows] = useState<ProgramView[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -67,9 +69,12 @@ export function Programs({ target = null }: { target?: RecordTarget | null }) {
     source.refresh();
     try {
       setRows(await api.programs());
+      setLoadError(null);
     } catch (e) {
-      toast("error", errorText(e));
-      setRows([]);
+      const text = errorText(e);
+      toast("error", text);
+      setLoadError(text);
+      setRows((r) => r ?? []);
     }
   }
 
@@ -144,7 +149,11 @@ export function Programs({ target = null }: { target?: RecordTarget | null }) {
     }
   }
 
-  const toggleRepo = (slug: string) => setRepos((r) => (r.includes(slug) ? r.filter((x) => x !== slug) : [...r, slug]));
+  const toggleRepo = (slug: string) => {
+    const next = repos.includes(slug) ? repos.filter((x) => x !== slug) : [...repos, slug];
+    setRepos(next);
+    setChecks((all) => all.map((c) => (c.repo && (next.length < 2 || !next.includes(c.repo)) ? { ...c, repo: null } : c)));
+  };
   const setCheck = (i: number, c: Partial<GoalCheck>) => setChecks((all) => all.map((x, j) => (j === i ? { ...x, ...c } : x)));
   const listed = source.record && !rows?.some((row) => row.id === source.record?.id) ? [source.record, ...(rows ?? [])] : rows;
   const detail = selected === target?.id ? source.record : rows?.find((r) => r.id === selected) ?? null;
@@ -155,7 +164,7 @@ export function Programs({ target = null }: { target?: RecordTarget | null }) {
       <div className="flex items-center gap-2 border-b border-line px-5 py-3">
         <Boxes className="size-4 text-emerald-300" />
         <h1 className="text-body font-semibold text-slate-100">Programs</h1>
-        <span className="text-label text-slate-500">{rows === null ? "loading" : rows.length === 0 ? "none yet" : `${openCount} open`}</span>
+        <span className="text-label text-slate-500">{loadError && rows === null ? "unavailable" : rows === null ? "loading" : rows.length === 0 ? "none yet" : `${openCount} open`}</span>
         <div className="ml-auto flex gap-2">
           <Button size="sm" variant="ghost" icon={<RefreshCw className="size-3.5" />} onClick={() => void load()}>
             Refresh
@@ -165,6 +174,17 @@ export function Programs({ target = null }: { target?: RecordTarget | null }) {
           </Button>
         </div>
       </div>
+
+      {loadError && (
+        <div className="mx-5 mt-3 flex items-center gap-3 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-small text-amber-200">
+          <span className="min-w-0 flex-1">
+            {rows ? `Refresh failed: ${loadError}. Showing the last loaded programs.` : `Programs could not be loaded: ${loadError}.`}
+          </span>
+          <Button size="sm" variant="ghost" onClick={() => void load()}>
+            Retry
+          </Button>
+        </div>
+      )}
 
       {open && (
         <Card className="mx-5 mt-4 space-y-3 p-4">
@@ -357,6 +377,13 @@ function ProgramPanel({
   const pinned = useMemo(() => view.memory.filter((m) => m.pinned), [view.memory]);
   const rest = useMemo(() => view.memory.filter((m) => !m.pinned), [view.memory]);
   const finished = view.status === "done" || view.status === "failed";
+  const planError = useMemo(
+    () =>
+      view.memory
+        .filter((m) => m.kind === "gotcha" && m.title === "Planning failed")
+        .reduce<ProgramMemory | null>((best, m) => (!best || m.created_at > best.created_at ? m : best), null),
+    [view.memory],
+  );
 
   async function addMemory() {
     if (!title.trim()) return;
@@ -412,13 +439,22 @@ function ProgramPanel({
           <span className="font-mono text-label text-slate-500">{view.id}</span>
           <Badge className={STATUS_STYLE[view.status] ?? ""}>{view.status}</Badge>
           {view.goal_id && <span className="font-mono text-label text-slate-500">goal {view.goal_id}</span>}
-          {view.goal_status && <span className="text-label text-slate-500">· goal {view.goal_status}</span>}
+          {view.goal_status && view.goal_status !== view.status && <span className="text-label text-slate-500">· goal {view.goal_status}</span>}
         </div>
         <h2 className="mt-1 text-body font-semibold text-slate-100">{view.name}</h2>
         <p className="mt-1 whitespace-pre-wrap text-small text-slate-400">{view.brief}</p>
-        {view.status === "planning" && <p className="mt-1 text-label text-slate-500">The planner is splitting the brief into independent threads; this takes about half a minute.</p>}
+        {view.status === "planning" && !planError && (
+          <p className="mt-1 flex items-center gap-1.5 text-label text-slate-500">
+            <Loader2 className="size-3.5 animate-spin" /> Planning: the planner is splitting the brief into independent threads; this takes about half a minute.
+          </p>
+        )}
+        {view.status === "planning" && planError && (
+          <div className="mt-2 rounded-lg border border-red-500/25 bg-red-500/10 px-3 py-2 text-small text-red-200">
+            Planning failed: {planError.body || planError.title}
+          </div>
+        )}
         <div className="mt-2 flex flex-wrap gap-2">
-          {view.status === "planning" && (
+          {view.status === "planning" && planError && (
             <Button size="sm" variant="secondary" busy={busy} icon={<RefreshCw className="size-3.5" />} onClick={onPlan}>
               Plan again
             </Button>
@@ -477,7 +513,7 @@ function ProgramPanel({
 
       <section>
         <h3 className="text-label font-semibold uppercase tracking-wide text-slate-500">Shared memory</h3>
-        <p className="mt-0.5 text-label text-slate-500">Every thread reads this in its prompt. Pin the entries that must not be missed; the ledger is also exported to the vault note.</p>
+        <p className="mt-0.5 text-label text-slate-500">Each thread prompt carries the brief, every pinned entry, and the newest results, decisions, gotchas and findings from other threads. Pin what must not be missed; the ledger is also exported to the vault note.</p>
         <div className="mt-2 space-y-1.5 rounded-lg bg-white/[0.02] p-2 ring-1 ring-line">
           {[...pinned, ...rest].length === 0 && <p className="text-small text-slate-500">Nothing yet. The brief is the first entry.</p>}
           {[...pinned, ...rest].map((m) => (
