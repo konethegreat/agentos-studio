@@ -37,6 +37,17 @@ Wiring a multi-agent setup by hand means hours of `PATH` fixes, CLI installs, OA
 - **Public APIs catalog.** The public-apis list (about 2,700 APIs across 50 categories) is fetched once from GitHub, cached on disk and searchable in Code > Public APIs and by agents through the `search_public_apis` hub tool: filter by category, auth and HTTPS, then copy a ready prompt for any entry. [docs/PUBLIC-APIS.md](docs/PUBLIC-APIS.md).
 - **Agent Bus, fleet manager and constitution studio.** The live queue board over your vault with mission search, status filters and a waiting line that names the reason a mission has not started, rule sync for every local repository, and one-click broadcast of your agent constitution, all from v0.1.
 
+## What is new in 2.14.0
+
+Updates are visible, Antigravity usage is direct, Studio picks the model, and Qoder can work headless. The autonomy and memory overhaul landed in the same release.
+
+- **Update Center shows every step.** Each product update runs as a tracked job with a bounded log and live `update-job` events, and a second start for the same product is refused while one is running. Hermes plugins are listed one by one with their own installed and available versions; partial plugin failures report as partial. Hermes reports its real version, auto-applies write a visible record, the last check time survives a reload, skip errors surface, Roll back appears only where it works, and a source build explains that it updates by rebuilding.
+- **Antigravity usage and token totals.** Studio reads quota straight from `agy usage --json` instead of waiting on Hermes, so the Agent card shows every window (Gemini weekly, Gemini 5h, Claude and GPT weekly, Claude and GPT 5h) with remaining percent and reset time. Worker runs record input, output, thinking, cache-read and total tokens per mission.
+- **Studio picks the model.** A static catalog classifies the live `agy models` list by family, tier and effort. At mission start a deterministic `choose_model` weighs the task, role, current quota windows and recorded per-model outcomes, passes the choice to `agy --model`, persists it on the mission, and records the reason. Explicit choices always win. Missions default to Auto (best), show the resolved model and reason, and the Agents screen labels the global model as the fallback default.
+- **Qoder runs headless.** Studio starts Qoder tasks through `qodercli` with an explicit tool allowlist and never `--yolo`; `ask_agent` accepts Qoder with read-only tools; the Agent card and frontend copy show the CLI; and [docs/QODER.md](docs/QODER.md) covers install, hub MCP registration and sign-in.
+- **Diagnostics explains the attention chip.** The top bar count and the Diagnostics System checks card now read the same live list. Each failing required check shows its label, pillar, detail and a **Fix in Setup** button, and **Re-check** refreshes it.
+- **Autonomy and memory.** The goal supervisor records outcomes and pauses stranded goals with a reason; conflicting PRs and failing checks get fix missions; the constitution gate rejects removed tests, oversized diffs and hard-coded hex colors under a DESIGN.md contract; screenshot QA runs for design missions; memory quality covers the full vault, has a `memory_stats` tool and a weekly schedule, and recall marks terms, dedupes and expands aliases; bus tasks support dependencies and a stale-task reassignment pass; the loopback read-only A2A endpoint exposes goals and memory.
+
 ## What is new in 2.13.1
 
 A reminder can no longer hide a newer release.
