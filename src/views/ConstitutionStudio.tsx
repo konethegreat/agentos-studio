@@ -5,15 +5,6 @@ import { relativeTime } from "../lib/format";
 import { Button, Card, Toggle } from "../components/ui";
 import { useToast } from "../components/Toasts";
 
-const LAW_HINT: Record<number, string> = {
-  1: "Zero-Confirmation Autonomy",
-  2: "Ban Em-Dashes and Vibecoding",
-  3: "Auto-PR and Merge",
-  4: "Rust / Fast-Language Preference",
-  5: "Mandatory Markdown Sync",
-  6: "AgentOS Bus Protocol",
-};
-
 export function ConstitutionStudio({ memoryTick }: { memoryTick: number }) {
   const toast = useToast();
   const [text, setText] = useState("");
@@ -96,10 +87,10 @@ export function ConstitutionStudio({ memoryTick }: { memoryTick: number }) {
           {laws.map((l) => (
             <div key={l.number} className="flex items-center justify-between gap-3 bg-card px-4 py-3">
               <div className="min-w-0">
-                <div className="truncate text-sm font-medium text-slate-100">{LAW_HINT[l.number] ?? l.title}</div>
-                <div className="truncate text-label text-muted">
-                  Law {l.number}: {l.title}
+                <div className="truncate text-sm font-medium text-slate-100" title={l.title}>
+                  {l.title}
                 </div>
+                <div className="truncate text-label text-muted">Law {l.number}</div>
               </div>
               <Toggle checked={l.enabled} onChange={(v) => toggleLaw(l.number, v)} label={`Law ${l.number}`} />
             </div>
