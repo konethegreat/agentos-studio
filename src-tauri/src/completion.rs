@@ -76,7 +76,7 @@ fn paused_reason(goal_id: &str) -> Option<(i64, String)> {
         .and_then(|c| paused_reason_in(&c, goal_id))
 }
 
-fn clear_reason(goal_id: &str) {
+pub(crate) fn clear_reason(goal_id: &str) {
     if let Ok(c) = store::open() {
         let _ = store::kv_delete(&c, &reason_key(goal_id));
     }
@@ -481,8 +481,10 @@ pub fn pass(v: &Vault) -> Outcome {
         if g.status != "running" && g.status != "verifying" {
             continue;
         }
-        // New work after the owner resumed a stranded goal spends the old pause reason.
-        if ms.iter().any(|m| m.status != "done") && paused_reason(&g.id).is_some() {
+        // A running goal never carries a pause reason: an owner resume or new work spends the
+        // old one, and a goal still waiting on unmerged pull requests records a fresh reason
+        // when it pauses again below.
+        if paused_reason(&g.id).is_some() {
             clear_reason(&g.id);
         }
         let outcome = |id: &str| ms.iter().find(|m| m.id == id).and_then(outcome_of);
@@ -1029,6 +1031,63 @@ mod tests {
         assert!(!should_resume_paused(&paused, &[], |_| Some(
             "merged:1".into()
         )));
+        store::set_test_db(None);
+    }
+
+    #[test]
+    fn a_running_goal_with_a_stale_pause_reason_is_reconciled() {
+        let d = tempfile::tempdir().unwrap();
+        store::set_test_db(Some(d.path().join("studio.db")));
+        let v = Vault::new(d.path());
+        let g = goals::create(&goals::NewGoal {
+            outcome: "Add a probe endpoint".into(),
+            repos: vec!["no-such-repo-xyz".into()],
+            checks: vec![Check {
+                kind: "file".into(),
+                target: "README.md".into(),
+                repo: None,
+            }],
+            budget_usd: 0.0,
+            deadline: None,
+            autonomy: Some("ask".into()),
+        })
+        .unwrap();
+        let g = goals::set_status(&g.id, &["planning"], "running", "planned").unwrap();
+        let m = crate::missions::create(
+            "no-such-repo-xyz",
+            &g.id,
+            "Add the probe",
+            "implementer",
+            "claude-code",
+            "",
+            "",
+            0.0,
+        )
+        .unwrap();
+        crate::goals::attach(&g.id, &m.id).unwrap();
+        {
+            let c = store::open().unwrap();
+            c.execute(
+                "update missions set status = 'done', updated_at = 0, pr_url = ?1, reviewer = 'antigravity', review_verdict = 'approve' where id = ?2",
+                rusqlite::params!["https://github.com/o/r/pull/9", m.id],
+            )
+            .unwrap();
+            let stale = serde_json::to_string(&Reason {
+                at: 100,
+                detail: "Pull requests wait to merge: old".into(),
+            })
+            .unwrap();
+            store::kv_set(&c, &reason_key(&g.id), &stale).unwrap();
+        }
+        let out = pass(&v);
+        let paused = goals::get(&g.id).unwrap().unwrap();
+        assert_eq!(paused.status, "paused");
+        assert!(paused.note.starts_with("Pull requests wait to merge:"));
+        let c = store::open().unwrap();
+        let (at, detail) = paused_reason_in(&c, &g.id).expect("fresh reason recorded");
+        assert!(at > 100, "the stale reason is replaced");
+        assert!(detail.contains(&m.id));
+        assert_eq!(out.paused, vec![g.id.clone()]);
         store::set_test_db(None);
     }
 }

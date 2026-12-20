@@ -2471,6 +2471,7 @@ pub async fn goal_resume(state: State<'_, AppState>, id: String) -> CmdResult<cr
             "running",
             "Resumed by you. Missions stopped with the goal stay paused until restarted.",
         )?;
+        crate::completion::clear_reason(&id);
         let _ = crate::goals::write_note(&v, &id);
         let _ = crate::automation::tick(&v);
         Ok(g)
