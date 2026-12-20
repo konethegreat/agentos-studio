@@ -1337,6 +1337,16 @@ mod tests {
 
         let report = tick(&v);
         let after = missions::get(&mission.id).unwrap().unwrap();
+        if crate::agent_limits::usable("qoder") {
+            assert!(
+                report.reassigned.is_empty(),
+                "a headless Qoder is never offered over"
+            );
+            assert_eq!(after.agent, "qoder");
+            assert_eq!(after.status, "running");
+            crate::store::set_test_db(None);
+            return;
+        }
         match crate::bus::best_headless("qoder", crate::agent_limits::usable) {
             Some(to) => {
                 assert_eq!(report.reassigned, vec![format!("{} -> {to}", mission.id)]);

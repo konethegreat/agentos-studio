@@ -314,7 +314,6 @@ mod tests {
         vec![
             card("hermes", hermes_provider, hermes_used),
             card("claude-code", "claude-subscription", Some(claude_used)),
-            card("qoder", "qoder", None),
         ]
     }
 
@@ -348,7 +347,7 @@ mod tests {
             "claude-code",
             "flat, headroom, preferred coder"
         );
-        let ide_only = vec![card("qoder", "qoder", None)];
+        let ide_only = vec![card("cursor", "cursor", None)];
         assert!(matches!(
             assign(&mission("x", "implementer"), &ide_only, &[], false, 0),
             Refuse(_)
@@ -433,6 +432,23 @@ mod tests {
             assign(&mission("x", "implementer"), &only_claude, &[], true, 0),
             Defer { .. }
         ));
+    }
+
+    #[test]
+    fn a_headless_qoder_with_no_reported_quota_takes_non_urgent_work() {
+        let mut cards = fleet(97.0, "openrouter", None);
+        cards.push(card("qoder", "qoder", None));
+        let reset = chrono::DateTime::parse_from_rfc3339("2026-11-08T22:00:00+00:00")
+            .unwrap()
+            .timestamp();
+        let a = assign(
+            &mission("Add a function", "implementer"),
+            &cards,
+            &[],
+            false,
+            reset - 600,
+        );
+        assert_eq!(agent_of(&a), "qoder");
     }
 
     #[test]

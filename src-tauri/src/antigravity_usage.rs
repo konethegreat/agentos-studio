@@ -23,7 +23,8 @@ fn run_probe(mut cmd: std::process::Command, limit: Duration) -> Option<String> 
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let (code, out, _) = crate::procs::run_command_with_timeout(cmd, "agy usage", limit).ok()?;
+    let (code, out, _) =
+        crate::procs::run_command_with_timeout(cmd, "agy usage", None, limit).ok()?;
     (code == Some(0)).then_some(out)
 }
 

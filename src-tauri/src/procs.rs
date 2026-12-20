@@ -150,9 +150,10 @@ pub fn run_with_timeout_env(
 pub fn run_command_with_timeout(
     cmd: std::process::Command,
     label: &str,
+    stdin_text: Option<&str>,
     limit: std::time::Duration,
 ) -> anyhow::Result<(Option<i32>, String, String)> {
-    wait_with_timeout(cmd, label, None, limit)
+    wait_with_timeout(cmd, label, stdin_text, limit)
 }
 
 /// Run a shell command line (a done check the owner typed) with a time limit. On Windows the line

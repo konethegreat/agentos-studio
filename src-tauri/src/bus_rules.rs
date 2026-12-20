@@ -280,6 +280,9 @@ mod tests {
 
     #[test]
     fn fresh_ready_and_ide_only_assignees_are_left_alone() {
+        let _g = crate::store::test_env_lock();
+        let db = tempfile::tempdir().unwrap();
+        crate::store::set_test_db(Some(db.path().join("studio.db")));
         let (_d, v) = vault();
         let fresh = add_task(&v, "hermes");
         age_task(&v, &fresh, 23);
@@ -301,7 +304,11 @@ mod tests {
             vec![format!("{old_hermes} -> claude-code").as_str()],
             "only the stale hermes task moves; fresh, qoder and human stay"
         );
-        assert!(unready_reason("qoder").is_none());
+        assert_eq!(
+            unready_reason("qoder"),
+            crate::agent_limits::blocked_reason_for("qoder"),
+            "a headless Qoder is judged by its CLI, not treated as IDE only"
+        );
         assert!(unready_reason("human").is_none());
         assert!(unready_reason("").is_none());
         let board = v.board();
@@ -313,6 +320,7 @@ mod tests {
         assert_eq!(human_task.assigned_to, "human");
         let ready_task = board.pending.iter().find(|t| t.id == old_ready).unwrap();
         assert_eq!(ready_task.assigned_to, "antigravity");
+        crate::store::set_test_db(None);
     }
 
     #[test]
