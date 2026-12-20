@@ -63,19 +63,30 @@ export function Goals({ target = null }: { target?: RecordTarget | null }) {
   const [defaults, setDefaults] = useState<Record<string, AutonomyLevel>>({});
   const [asks, setAsks] = useState<Escalation[]>([]);
   const [orch, setOrch] = useState<OrchestratorStatus | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => { if (target) setSelected(target.id); }, [target]);
 
   async function load() {
     source.refresh();
+    let problem: string | null = null;
     try {
       setRows(await api.goals());
-      setAsks(await api.escalations(100));
-      setOrch(await studio.orchestrator.status().catch(() => null));
     } catch (e) {
-      toast("error", errorText(e));
-      setRows([]);
+      const text = errorText(e);
+      toast("error", text);
+      problem = text;
+      setRows((r) => r ?? []);
     }
+    try {
+      setAsks(await api.escalations(100));
+    } catch (e) {
+      const text = errorText(e);
+      toast("error", text);
+      problem ??= text;
+    }
+    setOrch(await studio.orchestrator.status().catch(() => null));
+    setLoadError(problem);
   }
 
   useEffect(() => {
@@ -227,7 +238,11 @@ export function Goals({ target = null }: { target?: RecordTarget | null }) {
     }
   }
 
-  const toggleRepo = (slug: string) => setRepos((r) => (r.includes(slug) ? r.filter((x) => x !== slug) : [...r, slug]));
+  const toggleRepo = (slug: string) => {
+    const next = repos.includes(slug) ? repos.filter((x) => x !== slug) : [...repos, slug];
+    setRepos(next);
+    setChecks((all) => all.map((c) => (c.repo && (next.length < 2 || !next.includes(c.repo)) ? { ...c, repo: null } : c)));
+  };
   const setCheck = (i: number, c: Partial<GoalCheck>) => setChecks((all) => all.map((x, j) => (j === i ? { ...x, ...c } : x)));
   const listed = source.record && !rows?.some((row) => row.goal.id === source.record?.goal.id) ? [source.record, ...(rows ?? [])] : rows;
   const detail = selected === target?.id ? source.record : rows?.find((r) => r.goal.id === selected) ?? null;
@@ -406,6 +421,14 @@ export function Goals({ target = null }: { target?: RecordTarget | null }) {
 
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 p-5 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
         <div className="space-y-2">
+          {loadError && (
+            <div className="flex items-center gap-2 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-small text-amber-200">
+              <span className="min-w-0 flex-1">Some goal data could not be loaded: {loadError}</span>
+              <Button size="sm" variant="ghost" onClick={() => void load()} icon={<RefreshCw className="size-3.5" />}>
+                Retry
+              </Button>
+            </div>
+          )}
           {listed !== null && listed.length === 0 && <Empty icon={<Target className="size-5" />} title="No goals yet" hint="State an outcome and how Studio will know it is done. Studio plans the missions and runs them." />}
           {listed?.map(({ goal, missions }) => {
             const done = missions.filter((m) => m.status === "done").length;
@@ -486,6 +509,7 @@ function GoalPanel({
   const { goal, missions, spent_usd } = detail;
   const verdict: GoalVerdict | null | undefined = detail.verdict;
   const [confirmReopen, setConfirmReopen] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const planFailed = goal.status === "planning" && goal.note.startsWith("The planner failed");
   const planning = goal.status === "planning" && !planFailed;
   const finished = goal.status === "done" || goal.status === "failed";
@@ -660,9 +684,40 @@ function GoalPanel({
       )}
 
       <div className="flex justify-end">
-        <Button size="sm" variant="danger" icon={<Trash2 className="size-3.5" />} disabled={inFlight} title={inFlight ? "A mission is running or in review" : "Delete the goal and its missions; the vault note stays"} onClick={onDelete}>
-          Delete goal
-        </Button>
+        {confirmDelete === goal.id ? (
+          <div className="w-full space-y-2 rounded-lg border border-red-500/30 bg-red-500/[0.04] p-3">
+            <p className="text-small text-slate-300">
+              Delete {goal.id} and its {missions.length} mission{missions.length === 1 ? "" : "s"}? This cannot be undone. Its vault note stays as the record.
+            </p>
+            <div className="flex gap-2">
+              <Button
+                size="sm"
+                variant="danger"
+                icon={<Trash2 className="size-3.5" />}
+                onClick={() => {
+                  setConfirmDelete(null);
+                  onDelete();
+                }}
+              >
+                Delete
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setConfirmDelete(null)}>
+                Cancel
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <Button
+            size="sm"
+            variant="danger"
+            icon={<Trash2 className="size-3.5" />}
+            disabled={inFlight}
+            title={inFlight ? "A mission is running or in review" : "Delete the goal and its missions; the vault note stays"}
+            onClick={() => setConfirmDelete(goal.id)}
+          >
+            Delete goal
+          </Button>
+        )}
       </div>
     </Card>
   );
