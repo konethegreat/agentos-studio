@@ -37,6 +37,13 @@ Wiring a multi-agent setup by hand means hours of `PATH` fixes, CLI installs, OA
 - **Public APIs catalog.** The public-apis list (about 2,700 APIs across 50 categories) is fetched once from GitHub, cached on disk and searchable in Code > Public APIs and by agents through the `search_public_apis` hub tool: filter by category, auth and HTTPS, then copy a ready prompt for any entry. [docs/PUBLIC-APIS.md](docs/PUBLIC-APIS.md).
 - **Agent Bus, fleet manager and constitution studio.** The live queue board over your vault with mission search, status filters and a waiting line that names the reason a mission has not started, rule sync for every local repository, and one-click broadcast of your agent constitution, all from v0.1.
 
+## What is new in 2.15.1
+
+Antigravity is no longer reported as rate limited while its subscription still has quota.
+
+- **Quota confirms a rate limit before it is reported.** A single Hermes 429, for example for one model, used to mark the whole Antigravity subscription rate limited for an hour or until a reset, show "Usage limit reached recently" in the bell, close quota grid lanes and degrade the provider. Studio now reads the live `agy usage --json` result when a recent 429 is logged. With more than 10% headroom the provider stays usable and the detail says the limit came from a single call, not an exhausted subscription.
+- **Docs.** [docs/CONNECTIONS.md](docs/CONNECTIONS.md) explains the check and names the DirectSDK provider in the Antigravity sign-in fix.
+
 ## What is new in 2.15.0
 
 The orchestrator now shows what it is doing, load failures are visible in every screen instead of looking like empty data, and decision handoffs are spelled out.
