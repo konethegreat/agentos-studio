@@ -11,7 +11,7 @@ use serde::Serialize;
 use crate::store;
 
 /// Every kind a row may carry.
-pub const KINDS: [&str; 17] = [
+pub const KINDS: [&str; 18] = [
     "mission.started",
     "mission.routed",
     "mission.reviewed",
@@ -25,6 +25,7 @@ pub const KINDS: [&str; 17] = [
     "digest.sent",
     "fleet_report.sent",
     "update.applied",
+    "update.started",
     "recovery.outage",
     "recovery.replayed",
     "program.thread_result",
@@ -232,6 +233,13 @@ mod tests {
 
         let after = list(all[0].id, "", 10).unwrap();
         assert!(after.is_empty());
+    }
+
+    #[test]
+    fn update_started_is_an_allowed_report_kind() {
+        let (_d, _g) = db();
+        record_here("update.started", "", "Installer running", "", "").unwrap();
+        assert_eq!(list(0, "", 10).unwrap()[0].kind, "update.started");
     }
 
     #[test]

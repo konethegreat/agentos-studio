@@ -15,12 +15,14 @@ const KIND_LABEL: Record<string, string> = {
   "mission.start_failed": "Start failed",
   "escalation.auto_answered": "Answered",
   "autonomy.pass": "Autonomy",
+  "chat.archived": "Chat archived",
   "digest.sent": "Digest",
   "fleet_report.sent": "Fleet report",
   "update.applied": "Update",
   "update.started": "Update started",
   "recovery.outage": "Dependency down",
   "recovery.replayed": "Recovered",
+  "program.thread_result": "Thread result",
   "goal.outcome": "Goal outcome",
 };
 
@@ -31,11 +33,14 @@ const KIND_TONE: Record<string, string> = {
   "mission.unstuck": "bg-amber-500/10 text-amber-300 ring-amber-500/30",
   "escalation.auto_answered": "bg-sky-500/10 text-sky-300 ring-sky-500/30",
   "update.applied": "bg-sky-500/10 text-sky-300 ring-sky-500/30",
+  "update.started": "bg-sky-500/10 text-sky-300 ring-sky-500/30",
+  "program.thread_result": "bg-emerald-500/10 text-emerald-300 ring-emerald-500/30",
   "recovery.outage": "bg-amber-500/10 text-amber-300 ring-amber-500/30",
   "recovery.replayed": "bg-emerald-500/10 text-emerald-300 ring-emerald-500/30",
 };
 
 const NEUTRAL = "bg-white/5 text-slate-300 ring-white/10";
+const FLEET = "__fleet__";
 
 function when(ts: number) {
   if (!ts) return "";
@@ -150,7 +155,15 @@ export function Reports() {
 
   const kinds = useMemo(() => Array.from(new Set(rows.map((r) => r.kind))).sort(), [rows]);
   const repos = useMemo(() => Array.from(new Set(rows.map((r) => r.repo).filter(Boolean))).sort(), [rows]);
-  const shown = useMemo(() => rows.filter((r) => (!kind || r.kind === kind) && (!repo || r.repo === repo)), [rows, kind, repo]);
+  const shown = useMemo(
+    () =>
+      rows.filter(
+        (r) =>
+          (!kind || r.kind === kind) &&
+          (!repo || (repo === FLEET ? r.repo === "" : r.repo === repo)),
+      ),
+    [rows, kind, repo],
+  );
   const page = useMemo(() => shown.slice(0, limit), [shown, limit]);
 
   useEffect(() => {
@@ -188,20 +201,23 @@ export function Reports() {
           <p className="mt-1 text-xs text-slate-400">{headline}</p>
           {summary.length > 0 && (
             <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {summary.map((s) => (
-                <button
-                  key={s.repo || "fleet"}
-                  onClick={() => setRepo((cur) => (cur === s.repo ? "" : s.repo))}
-                  title={`Only reports from ${s.repo || "the fleet itself"}`}
-                  className={`flex items-baseline gap-2 rounded-lg border px-3 py-2 text-left text-xs ${
-                    repo === s.repo ? "border-emerald-500/40 bg-emerald-500/5" : "border-line bg-canvas/60 hover:border-slate-500/50"
-                  }`}
-                >
-                  <span className="min-w-0 flex-1 truncate text-slate-200">{s.repo || "Fleet"}</span>
-                  <span className="font-mono text-slate-400">{s.count}</span>
-                  <span className="shrink-0 text-label text-slate-600">{when(s.last_at)}</span>
-                </button>
-              ))}
+              {summary.map((s) => {
+                const key = s.repo || FLEET;
+                return (
+                  <button
+                    key={key}
+                    onClick={() => setRepo((cur) => (cur === key ? "" : key))}
+                    title={`Only reports from ${s.repo || "the fleet itself"}`}
+                    className={`flex items-baseline gap-2 rounded-lg border px-3 py-2 text-left text-xs ${
+                      repo === key ? "border-emerald-500/40 bg-emerald-500/5" : "border-line bg-canvas/60 hover:border-slate-500/50"
+                    }`}
+                  >
+                    <span className="min-w-0 flex-1 truncate text-slate-200">{s.repo || "Fleet"}</span>
+                    <span className="font-mono text-slate-400">{s.count}</span>
+                    <span className="shrink-0 text-label text-slate-600">{when(s.last_at)}</span>
+                  </button>
+                );
+              })}
             </div>
           )}
           <p className="mt-2 text-label text-slate-500">Click a tile to read that repository's reports; click it again to clear.</p>
@@ -221,6 +237,7 @@ export function Reports() {
           </select>
           <select value={repo} onChange={(e) => setRepo(e.target.value)} className={`${inputClass} !w-48`} aria-label="Repository">
             <option value="">Every repository</option>
+            <option value={FLEET}>Fleet (no repository)</option>
             {repos.map((r) => (
               <option key={r} value={r}>
                 {r}
@@ -238,7 +255,11 @@ export function Reports() {
         <Card className="p-0">
           {shown.length === 0 ? (
             <div className="px-4 py-8">
-              <Empty icon={<FileText className="size-6" />} title="No reports yet" hint="Missions, merges, answered questions, digests and updates land here as they happen." />
+              <Empty
+                icon={<FileText className="size-6" />}
+                title={rows.length > 0 ? "No reports match" : "No reports yet"}
+                hint={rows.length > 0 ? "Clear a filter or pick another kind of report." : "Missions, merges, answered questions, digests and updates land here as they happen."}
+              />
             </div>
           ) : (
             <>
