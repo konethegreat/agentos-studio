@@ -2,9 +2,21 @@ import { CheckCircle2, CircleDashed, Inbox, LoaderCircle, Search, XCircle } from
 import { useState, type ReactNode } from "react";
 import type { Board, Task, WorkerInfo } from "../lib/api";
 import { TaskCard } from "../components/TaskCard";
-import { Empty } from "../components/ui";
+import { Button, Empty } from "../components/ui";
 
-export function MissionControl({ board, workers, onOpen }: { board: Board | null; workers: WorkerInfo[]; onOpen: (id: string) => void }) {
+export function MissionControl({
+  board,
+  workers,
+  error,
+  onRetry,
+  onOpen,
+}: {
+  board: Board | null;
+  workers: WorkerInfo[];
+  error?: string | null;
+  onRetry?: () => void;
+  onOpen: (id: string) => void;
+}) {
   const [query, setQuery] = useState("");
   const running = new Set(workers.map((w) => w.task_id));
   const q = query.trim().toLowerCase();
@@ -42,6 +54,18 @@ export function MissionControl({ board, workers, onOpen }: { board: Board | null
           )}
         </div>
       </div>
+      {error && (
+        <div className="mb-3 flex items-center justify-between gap-3 rounded-lg bg-amber-500/[0.06] px-3 py-2 text-small text-amber-200 ring-1 ring-amber-500/25">
+          <span>
+            {board === null ? "The Agent Bus could not be read" : "Refresh failed; showing the last loaded board"}: {error}
+          </span>
+          {onRetry && (
+            <Button size="sm" variant="ghost" onClick={onRetry}>
+              Retry
+            </Button>
+          )}
+        </div>
+      )}
       <div className="grid min-h-0 flex-1 grid-cols-4 gap-4">
         {columns.map((c) => {
           const tasks = (board?.[c.key] ?? []).filter(matches);
@@ -56,7 +80,11 @@ export function MissionControl({ board, workers, onOpen }: { board: Board | null
               </header>
               <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
                 {board === null ? (
-                  <div className="h-24 animate-pulse rounded-xl bg-white/[0.03]" />
+                  error ? (
+                    <div className="text-small text-slate-500">The board is unavailable.</div>
+                  ) : (
+                    <div className="h-24 animate-pulse rounded-xl bg-white/[0.03]" />
+                  )
                 ) : tasks.length === 0 ? (
                   <Empty icon={<Inbox className="size-5" />} title={q ? "No match" : `No ${c.title.toLowerCase()} tasks`} hint={q ? "Nothing here matches your search." : c.empty} />
                 ) : (
