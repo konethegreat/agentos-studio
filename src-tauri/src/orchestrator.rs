@@ -1,16 +1,15 @@
-//! The orchestrator: one pass a minute that routes work, answers routine questions and
+//! The orchestrator: one pass a minute that routes work, answers routine recoveries and
 //! unsticks missions, so the fleet keeps moving without the owner.
 
 use serde::Serialize;
 
 use crate::missions::{self, Mission};
-use crate::{agent_limits, auto_archive, bus, escalation, pause, reports, store, stuck};
+use crate::{agent_limits, auto_archive, bus, escalation, goals, pause, reports, store, stuck};
 
 const ENABLED: &str = "orchestrator.enabled";
 
-/// Stuck questions the orchestrator answers for one mission before it takes the safe answer.
-/// Two reroutes give the work two more shots on another executor; after that the mission is
-/// stopped instead of being retried against the same failing agent forever.
+/// Stuck questions the orchestrator answers for one mission. Two reroutes give the work two more
+/// shots on another executor; after that the question stays open for the owner or the deadline.
 pub const MAX_STUCK_ANSWERS: u32 = 2;
 
 /// The per-mission counter of stuck questions the orchestrator has answered.
@@ -33,7 +32,7 @@ fn note_stuck_answer(id: &str) {
 }
 
 /// Phrases that keep a destructive question for the owner: irrecoverable production data,
-/// credentials or money. Everything else is answered automatically.
+/// credentials or money. A destructive question without one of these gets its safe answer.
 const OWNER_PATTERNS: [&str; 10] = [
     "production",
     "prod database",
@@ -69,7 +68,7 @@ pub struct Status {
     pub blocked: usize,
     pub paused_missions: usize,
     pub auto_answered_today: i64,
-    /// Open questions only the owner may answer (Law 1: production data, credentials, money).
+    /// Ids of every open escalation shown under Needs you.
     pub needs_you: Vec<String>,
     pub archive_enabled: bool,
     pub archive_idle_hours: u32,
@@ -104,6 +103,47 @@ pub fn needs_owner(kind: &str, question: &str) -> bool {
     }
     let q = question.to_lowercase();
     OWNER_PATTERNS.iter().any(|p| q.contains(p))
+}
+
+/// What the orchestrator does with an open escalation on its own. Pure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutoAction {
+    /// A decision question: wait for the owner or the escalation deadline.
+    LeaveOpen,
+    /// Answer with the escalation's safe answer (a stopped non-production destructive attempt).
+    SafeAnswer,
+    /// Route a stuck mission to another executor and answer retry while attempts remain.
+    StuckRetry,
+}
+
+/// Only mechanical stuck retries and safe stops of non-production destructive attempts are the
+/// orchestrator's to answer. Budget, merge, done-check, plan-failed and second-reject questions
+/// change goals or pull requests, so they wait for the owner or the deadline's safe answer.
+pub fn auto_action(kind: &str, options: &[String], question: &str) -> AutoAction {
+    if needs_owner(kind, question) {
+        return AutoAction::LeaveOpen;
+    }
+    match kind {
+        "stuck" if options.iter().any(|o| o == "retry") => AutoAction::StuckRetry,
+        "destructive" => AutoAction::SafeAnswer,
+        _ => AutoAction::LeaveOpen,
+    }
+}
+
+/// Whether the goal behind an escalation is still active. A missing goal does not block an
+/// answer; a paused, failed, done or still planning goal is left alone.
+fn escalation_goal_active(e: &escalation::Escalation) -> bool {
+    let gid = e
+        .goal_id
+        .clone()
+        .or_else(|| e.mission_id.as_deref().and_then(goals::goal_of));
+    let Some(gid) = gid else {
+        return true;
+    };
+    match goals::get(&gid) {
+        Ok(Some(g)) => matches!(g.status.as_str(), "running" | "verifying"),
+        _ => true,
+    }
 }
 
 /// What to do with a running mission that never got a task id. Pure.
@@ -151,15 +191,18 @@ fn reroute_stuck(id: &str, to: &str) -> anyhow::Result<()> {
 
 /// Answer one stuck escalation. The mission is rerouted to another executor while its attempts
 /// last, so a mission that keeps finishing without a pull request stops cycling on the same
-/// agent; after the cap the safe answer stands.
-fn answer_stuck(e: &escalation::Escalation) -> anyhow::Result<escalation::Escalation> {
+/// agent. After the cap the question is left open for the owner or the deadline.
+fn answer_stuck(e: &escalation::Escalation) -> anyhow::Result<Option<escalation::Escalation>> {
     let Some(m) = e
         .mission_id
         .as_deref()
         .and_then(|id| missions::get(id).ok().flatten())
     else {
-        return escalation::auto_answer(&e.id, "orchestrator");
+        return Ok(None);
     };
+    if m.status == "paused" {
+        return Ok(None);
+    }
     let reroutable = m.status == "blocked" || m.status == "queued";
     let target = reroutable
         .then(|| stuck_target(&m.agent, agent_limits::usable))
@@ -176,18 +219,14 @@ fn answer_stuck(e: &escalation::Escalation) -> anyhow::Result<escalation::Escala
             );
             let done = escalation::answer(&e.id, "retry", "orchestrator")?;
             note_stuck_answer(&m.id);
-            Ok(done)
+            Ok(Some(done))
         }
         StuckPlan::Retry => {
             let done = escalation::answer(&e.id, "retry", "orchestrator")?;
             note_stuck_answer(&m.id);
-            Ok(done)
+            Ok(Some(done))
         }
-        StuckPlan::Stop => {
-            let done = escalation::auto_answer(&e.id, "orchestrator")?;
-            note_stuck_answer(&m.id);
-            Ok(done)
-        }
+        StuckPlan::Stop => Ok(None),
     }
 }
 
@@ -199,22 +238,22 @@ pub fn pass() -> PassReport {
         paused: pause::paused(),
         ..Default::default()
     };
-    if !out.enabled {
+    if !out.enabled || out.paused {
         return out;
     }
     let now = store::now();
     if let Ok(open) = escalation::open_list() {
         for e in open {
-            if needs_owner(&e.kind, &e.question) {
+            if !escalation_goal_active(&e) {
                 continue;
             }
-            let decided = if e.kind == "stuck" && e.options.iter().any(|o| o == "retry") {
-                answer_stuck(&e)
-            } else {
-                escalation::auto_answer(&e.id, "orchestrator")
+            let decided = match auto_action(&e.kind, &e.options, &e.question) {
+                AutoAction::LeaveOpen => continue,
+                AutoAction::SafeAnswer => escalation::auto_answer(&e.id, "orchestrator").map(Some),
+                AutoAction::StuckRetry => answer_stuck(&e),
             };
             match decided {
-                Ok(done) => {
+                Ok(Some(done)) => {
                     let answer = done.answer.clone().unwrap_or_default();
                     let _ = reports::record_here(
                         "escalation.auto_answered",
@@ -225,12 +264,10 @@ pub fn pass() -> PassReport {
                     );
                     out.answered.push(e.id);
                 }
+                Ok(None) => {}
                 Err(err) => out.error = Some(format!("answering {}: {err}", e.id)),
             }
         }
-    }
-    if out.paused {
-        return out;
     }
     let all = match missions::list(300) {
         Ok(m) => m,
@@ -341,8 +378,7 @@ pub fn status() -> Status {
         needs_you: escalation::open_list()
             .unwrap_or_default()
             .into_iter()
-            .filter(|e| needs_owner(&e.kind, &e.question))
-            .map(|e| format!("{}: {}", e.id, e.question))
+            .map(|e| e.id)
             .collect(),
         archive_enabled: archive.enabled,
         archive_idle_hours: archive.idle_hours,
@@ -451,11 +487,54 @@ mod tests {
     }
 
     #[test]
-    fn only_destructive_production_questions_reach_the_owner() {
+    fn only_routine_stuck_and_non_production_destructive_questions_are_auto_answered() {
+        let opts = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<String>>();
+        let stuck = opts(&["retry", "stop"]);
+        let merge = opts(&["merge", "skip"]);
+        let budget = opts(&["raise", "stop"]);
+        assert_eq!(
+            auto_action(
+                "stuck",
+                &stuck,
+                "The mission is blocked. Retry it, or stop it?"
+            ),
+            AutoAction::StuckRetry
+        );
+        assert_eq!(
+            auto_action("destructive", &stuck, "Delete the staging copy?"),
+            AutoAction::SafeAnswer
+        );
+        assert_eq!(
+            auto_action("destructive", &stuck, "Drop the production database?"),
+            AutoAction::LeaveOpen
+        );
+        assert_eq!(
+            auto_action("destructive", &stuck, "Rotate the API key now?"),
+            AutoAction::LeaveOpen
+        );
+        assert_eq!(
+            auto_action("merge", &merge, "Merge pull request 9?"),
+            AutoAction::LeaveOpen
+        );
+        assert_eq!(
+            auto_action("budget", &budget, "Passed budget. Keep going?"),
+            AutoAction::LeaveOpen
+        );
+        assert_eq!(
+            auto_action("done_check", &stuck, "Done checks failed twice?"),
+            AutoAction::LeaveOpen
+        );
+        assert_eq!(
+            auto_action("plan_failed", &stuck, "The plan failed three times?"),
+            AutoAction::LeaveOpen
+        );
+        assert_eq!(
+            auto_action("second_reject", &stuck, "Rejected twice. Try again?"),
+            AutoAction::LeaveOpen
+        );
         assert!(needs_owner("destructive", "Drop the production database?"));
         assert!(needs_owner("destructive", "Rotate the API key now?"));
         assert!(!needs_owner("destructive", "Delete the staging copy?"));
-        assert!(!needs_owner("merge", "Merge into production branch 9?"));
         assert!(!needs_owner("budget", "Passed budget. Keep going?"));
     }
 
@@ -477,11 +556,11 @@ mod tests {
     }
 
     #[test]
-    fn a_pass_answers_routine_questions_and_leaves_production_alone() {
+    fn a_pass_answers_routine_questions_and_leaves_decisions_alone() {
         let _g = store::test_env_lock();
         let d = tempfile::TempDir::new().unwrap();
         store::set_test_db(Some(d.path().join("studio.db")));
-        let routine = escalation::raise(
+        let budget = escalation::raise(
             None,
             Some("M-100"),
             "budget",
@@ -491,9 +570,19 @@ mod tests {
         )
         .unwrap()
         .0;
-        let dangerous = escalation::raise(
+        let staging = escalation::raise(
             None,
             Some("M-101"),
+            "destructive",
+            "Delete the staging copy?",
+            &["stop", "retry"],
+            "stop",
+        )
+        .unwrap()
+        .0;
+        let dangerous = escalation::raise(
+            None,
+            Some("M-102"),
             "destructive",
             "Drop the production database for a clean run?",
             &["stop", "drop"],
@@ -503,10 +592,12 @@ mod tests {
         .0;
         let out = pass();
         assert!(out.enabled && !out.paused);
-        assert_eq!(out.answered, vec![routine.id.clone()]);
-        let answered = escalation::get(&routine.id).unwrap().unwrap();
+        assert_eq!(out.answered, vec![staging.id.clone()]);
+        let answered = escalation::get(&staging.id).unwrap().unwrap();
         assert_eq!(answered.status, "answered");
         assert_eq!(answered.answered_by.as_deref(), Some("orchestrator"));
+        let open_budget = escalation::get(&budget.id).unwrap().unwrap();
+        assert_eq!(open_budget.status, "open");
         let open = escalation::get(&dangerous.id).unwrap().unwrap();
         assert_eq!(open.status, "open");
         assert_eq!(
@@ -515,8 +606,9 @@ mod tests {
         );
         let st = status();
         assert_eq!(st.auto_answered_today, 1);
-        assert_eq!(st.needs_you.len(), 1);
-        assert!(st.needs_you[0].starts_with(&dangerous.id));
+        assert_eq!(st.needs_you.len(), 2);
+        assert!(st.needs_you.contains(&budget.id));
+        assert!(st.needs_you.contains(&dangerous.id));
         store::set_test_db(None);
     }
 
@@ -608,12 +700,12 @@ mod tests {
     }
 
     #[test]
-    fn the_orchestrator_answers_a_stuck_mission_twice_then_stops_it() {
+    fn the_orchestrator_answers_a_stuck_mission_twice_then_leaves_the_third_open() {
         let _g = store::test_env_lock();
         let d = tempfile::TempDir::new().unwrap();
         store::set_test_db(Some(d.path().join("studio.db")));
         let id = seed_blocked("antigravity");
-        for expected in ["retry", "retry", "stop"] {
+        for expected in ["retry", "retry"] {
             let (e, _) = escalation::raise(
                 Some("G-300"),
                 Some(&id),
@@ -633,9 +725,62 @@ mod tests {
             assert_eq!(got.answer.as_deref(), Some(expected));
             assert_eq!(got.answered_by.as_deref(), Some("orchestrator"));
         }
+        let (third, _) = escalation::raise(
+            Some("G-300"),
+            Some(&id),
+            "stuck",
+            "The mission is blocked again. Retry it, or stop it?",
+            &["retry", "stop"],
+            "stop",
+        )
+        .unwrap();
+        let out = pass();
+        assert!(!out.answered.contains(&third.id));
+        let got = escalation::get(&third.id).unwrap().unwrap();
+        assert_eq!(
+            got.status, "open",
+            "the third question waits for the owner or deadline"
+        );
+        assert_eq!(stuck_answers(&id), 2);
         let m = missions::get(&id).unwrap().unwrap();
         assert_eq!(m.status, "blocked");
-        assert_eq!(stuck_answers(&id), 3);
+        store::set_test_db(None);
+    }
+
+    #[test]
+    fn a_question_under_a_paused_goal_is_left_alone() {
+        let _g = store::test_env_lock();
+        let d = tempfile::TempDir::new().unwrap();
+        store::set_test_db(Some(d.path().join("studio.db")));
+        let g = goals::create(&goals::NewGoal {
+            outcome: "Ship the probe".into(),
+            repos: vec!["demo".into()],
+            checks: vec![goals::Check {
+                kind: "file".into(),
+                target: "README.md".into(),
+                repo: None,
+            }],
+            budget_usd: 0.0,
+            deadline: None,
+            autonomy: Some("ask".into()),
+        })
+        .unwrap();
+        let g = goals::set_status(&g.id, &["planning"], "running", "planned").unwrap();
+        let g = goals::set_status(&g.id, &["running"], "paused", "Paused by the owner").unwrap();
+        let id = seed_blocked("antigravity");
+        goals::attach(&g.id, &id).unwrap();
+        let (e, _) = escalation::raise(
+            Some(&g.id),
+            Some(&id),
+            "stuck",
+            "The mission is blocked after its retry. Retry it, or stop it?",
+            &["retry", "stop"],
+            "stop",
+        )
+        .unwrap();
+        let out = pass();
+        assert!(!out.answered.contains(&e.id));
+        assert_eq!(escalation::get(&e.id).unwrap().unwrap().status, "open");
         store::set_test_db(None);
     }
 
