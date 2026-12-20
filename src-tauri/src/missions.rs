@@ -415,6 +415,11 @@ pub fn start(v: &crate::vault::Vault, id: &str) -> Result<Mission> {
             m.agent = to.to_string();
         }
     }
+    // Antigravity with no pinned model gets the deterministic best pick from the live catalog,
+    // quota and role history; the choice is stored on the mission and in kv mission.model.<id>.
+    if m.agent.trim().eq_ignore_ascii_case("antigravity") && m.model.trim().is_empty() {
+        crate::model_pick::apply_live(&mut m);
+    }
     // Every attempt gets its own worktree and branch, so a mission never shares a checkout.
     let wt = crate::worktree::create(&dir, &m)?;
     // The worker's pinned context, local to the worktree and never committed.

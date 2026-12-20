@@ -114,3 +114,10 @@ skipped; a model with at least 3 decided missions for the role in the last 60 da
 or better smoothed score wins on its measured record (`measured`); otherwise the strongest static
 hint wins (`static`), with orchestrator models favoured for planning or design work. The result
 carries the reason and the evidence counts.
+
+When a mission starts (`missions::start`) for Antigravity with no model pinned, Studio runs the
+pick against the live `agy models` catalog, the cached `agy usage` quota and the decided mission
+history, writes the chosen id to `missions.model` (so the task body line `Model: <id>` reaches
+`agy --model`), and stores the choice with its source, reason, strength and evidence counts as JSON
+in kv `mission.model.<id>`. A model the owner picked explicitly always wins, other agents are left
+alone, and in unit tests the live hook is skipped.
