@@ -26,6 +26,17 @@ export function HermesPanel() {
   );
 }
 
+function LoadError({ message, onRetry, busy }: { message: string; onRetry: () => void; busy?: boolean }) {
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-lg bg-amber-500/[0.06] px-3 py-2 text-small text-amber-200 ring-1 ring-amber-500/25">
+      <span>{message}</span>
+      <Button size="sm" variant="ghost" busy={busy} onClick={onRetry}>
+        Retry
+      </Button>
+    </div>
+  );
+}
+
 function Section({ icon, title, hint, actions, children }: { icon: React.ReactNode; title: string; hint: string; actions?: React.ReactNode; children: React.ReactNode }) {
   return (
     <Card className="p-5">
@@ -46,10 +57,21 @@ function CronCard() {
   const toast = useToast();
   const guarded = useGuarded();
   const [jobs, setJobs] = useState<CronJob[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const load = useCallback(() => {
-    void studio.hermes.cronJobs().then(setJobs).catch((e) => toast("error", errorText(e)));
+    void studio.hermes
+      .cronJobs()
+      .then((j) => {
+        setJobs(j);
+        setErr(null);
+      })
+      .catch((e) => {
+        const m = errorText(e);
+        setErr(m);
+        toast("error", m);
+      });
   }, [toast]);
   useEffect(() => {
     load();
@@ -83,7 +105,8 @@ function CronCard() {
         </div>
       }
     >
-      {!jobs && <Loader2 className="mx-auto size-5 animate-spin text-slate-500" />}
+      {err && <LoadError message={jobs ? "Refresh failed; showing the last loaded jobs" : `Scheduled jobs could not be read: ${err}`} onRetry={load} />}
+      {!jobs && !err && <Loader2 className="mx-auto size-5 animate-spin text-slate-500" />}
       {jobs?.length === 0 && <p className="text-small text-slate-500">No scheduled jobs. A job is a prompt Hermes runs on a schedule, such as "every 2h" or "0 9 * * 1".</p>}
       {jobs && jobs.length > 0 && (
         <div className="divide-y divide-line rounded-lg ring-1 ring-line">
@@ -177,8 +200,19 @@ function CronCreate({ onClose, onCreated }: { onClose: () => void; onCreated: ()
 function ProfilesCard() {
   const toast = useToast();
   const [profiles, setProfiles] = useState<HermesProfile[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
   const load = useCallback(() => {
-    void studio.hermes.profiles().then(setProfiles).catch((e) => toast("error", errorText(e)));
+    void studio.hermes
+      .profiles()
+      .then((p) => {
+        setProfiles(p);
+        setErr(null);
+      })
+      .catch((e) => {
+        const m = errorText(e);
+        setErr(m);
+        toast("error", m);
+      });
   }, [toast]);
   useEffect(() => {
     load();
@@ -198,7 +232,8 @@ function ProfilesCard() {
       title="Hermes profiles for missions"
       hint="Pick which Hermes profile implements and which reviews Hermes missions. Create profiles with hermes profile create; a reviewer on another profile keeps its own memory and model."
     >
-      {!profiles && <Loader2 className="mx-auto size-5 animate-spin text-slate-500" />}
+      {err && <LoadError message={profiles ? "Refresh failed; showing the last loaded profiles" : `Hermes profiles could not be read: ${err}`} onRetry={load} />}
+      {!profiles && !err && <Loader2 className="mx-auto size-5 animate-spin text-slate-500" />}
       {profiles && (
         <>
           <ul className="mb-3 space-y-1 text-small">
@@ -238,21 +273,27 @@ function NoticesCard() {
   const toast = useToast();
   const [target, setTarget] = useState("");
   const [saved, setSaved] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
+  const load = useCallback(() => {
     void studio.hermes
       .notifyTarget()
       .then((t) => {
         setSaved(t);
         setTarget(t ?? "");
+        setErr(null);
       })
-      .catch(() => undefined);
+      .catch((e) => setErr(errorText(e)));
   }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
   async function save(test: boolean) {
     setBusy(true);
     try {
       toast("ok", await studio.hermes.setNotifyTarget(target, test));
       setSaved(target.trim() || null);
+      setErr(null);
     } catch (e) {
       toast("error", errorText(e));
     } finally {
@@ -265,6 +306,7 @@ function NoticesCard() {
       title="Mission notices (hermes send)"
       hint="When a mission is done or fails, Hermes sends one line to a messaging platform it is already set up for. Off when empty."
     >
+      {err && <LoadError message={`The saved notify target could not be read: ${err}`} onRetry={load} />}
       <Field label="Target" hint={'A platform ("whatsapp", "telegram") or platform:chat_id. hermes send -l lists them.'}>
         <input className={`${inputClass} font-mono text-xs`} value={target} onChange={(e) => setTarget(e.target.value)} placeholder="telegram" />
       </Field>
@@ -285,13 +327,17 @@ function InsightsCard() {
   const toast = useToast();
   const [days, setDays] = useState(7);
   const [text, setText] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   async function run() {
     setBusy(true);
     try {
       setText(await studio.hermes.insights(days));
+      setErr(null);
     } catch (e) {
-      toast("error", errorText(e));
+      const m = errorText(e);
+      setErr(m);
+      toast("error", m);
     } finally {
       setBusy(false);
     }
@@ -316,7 +362,8 @@ function InsightsCard() {
         </div>
       }
     >
-      {text ? <pre className="max-h-[28rem] overflow-auto rounded-lg bg-inset p-3 font-mono text-label leading-relaxed text-slate-300">{text}</pre> : <p className="text-small text-slate-500">Runs on demand; it reads the whole session history, so it can take a few seconds.</p>}
+      {err && <LoadError message={`Insights could not be read: ${err}`} onRetry={() => void run()} busy={busy} />}
+      {text ? <pre className="max-h-[28rem] overflow-auto rounded-lg bg-inset p-3 font-mono text-label leading-relaxed text-slate-300">{text}</pre> : !err && <p className="text-small text-slate-500">Runs on demand; it reads the whole session history, so it can take a few seconds.</p>}
     </Section>
   );
 }
@@ -325,16 +372,21 @@ function TimeCapsCard() {
   const toast = useToast();
   const [mission, setMission] = useState("");
   const [run, setRun] = useState("");
+  const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
+  const load = useCallback(() => {
     void studio.hermes
       .timeCaps()
       .then((c) => {
         setMission(c.mission_max_runtime ? String(Math.round(c.mission_max_runtime / 60)) : "");
         setRun(c.run_budget_seconds ? String(Math.round(c.run_budget_seconds / 60)) : "");
+        setErr(null);
       })
-      .catch(() => undefined);
+      .catch((e) => setErr(errorText(e)));
   }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
   const secs = (m: string) => {
     const n = Number(m);
     return m.trim() && n > 0 ? Math.round(n * 60) : null;
@@ -356,6 +408,7 @@ function TimeCapsCard() {
       title="Time caps"
       hint="Budgets in dollars come from Hermes usage data and count only metered providers. Time caps stop runaway runs on any provider."
     >
+      {err && <LoadError message={`Current time caps could not be read: ${err}`} onRetry={load} />}
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         <Field label="Hermes mission cap (minutes)" hint="Passed to hermes kanban create --max-runtime for each Hermes mission. Empty: no cap.">
           <input className={inputClass} inputMode="numeric" value={mission} onChange={(e) => setMission(e.target.value.replace(/[^0-9]/g, ""))} placeholder="60" />
@@ -376,9 +429,19 @@ function TimeCapsCard() {
 function ParallelCard() {
   const toast = useToast();
   const [n, setN] = useState<number | null>(null);
-  useEffect(() => {
-    void studio.hermes.parallelPerRepo().then(setN).catch(() => setN(1));
+  const [err, setErr] = useState<string | null>(null);
+  const load = useCallback(() => {
+    void studio.hermes
+      .parallelPerRepo()
+      .then((v) => {
+        setN(v);
+        setErr(null);
+      })
+      .catch((e) => setErr(errorText(e)));
   }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
   async function save(v: number) {
     try {
       await studio.hermes.setParallelPerRepo(v);
@@ -394,6 +457,7 @@ function ParallelCard() {
       title="Parallel missions in one repository"
       hint="Above 1, each Hermes mission runs in its own git worktree (<repo>/.worktrees/<task>, its own branch), so several work on one repository at once. Claude Code and Antigravity missions share the checkout, so they always run alone in their repository. The global cap in Missions still applies."
     >
+      {err && <LoadError message={`The parallel mission setting could not be read: ${err}`} onRetry={load} />}
       <Field label="Hermes missions per repository">
         <select className={inputClass} value={n ?? 1} disabled={n === null} onChange={(e) => void save(Number(e.target.value))}>
           {[1, 2, 3, 4].map((v) => (
