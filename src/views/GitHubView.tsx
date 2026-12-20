@@ -73,12 +73,14 @@ export function GitHubView({ repos, onAskHermes }: { repos: RepoInfo[]; onAskHer
   const toast = useToast();
   const guarded = useGuarded();
   const [auth, setAuth] = useState<GhAuth | null>(null);
+  const [authErr, setAuthErr] = useState<string | null>(null);
   const [all, setAll] = useState<GhRepo[]>([]);
   const [filter, setFilter] = useState("");
   const [repo, setRepo] = useState<string>(() => localStorage.getItem("gh-repo") ?? "");
   const [tab, setTab] = useState<Tab>("prs");
   const [state, setState] = useState("open");
   const [loading, setLoading] = useState(false);
+  const [listErr, setListErr] = useState<string | null>(null);
   const [prs, setPrs] = useState<GhPr[]>([]);
   const [issues, setIssues] = useState<GhIssue[]>([]);
   const [runs, setRuns] = useState<GhRun[]>([]);
@@ -104,9 +106,12 @@ export function GitHubView({ repos, onAskHermes }: { repos: RepoInfo[]; onAskHer
     try {
       const a = await studio.gh.auth();
       setAuth(a);
+      setAuthErr(null);
       if (a.logged_in) setAll(await studio.gh.repos(200));
     } catch (e) {
-      toast("error", errorText(e));
+      const text = errorText(e);
+      setAuthErr(text);
+      toast("error", text);
     }
   }, [toast]);
 
@@ -130,8 +135,11 @@ export function GitHubView({ repos, onAskHermes }: { repos: RepoInfo[]; onAskHer
         if (!branches.length) setBranches(await studio.gh.branches(repo));
         setCommits(await studio.gh.commits(repo, appliedBranch || null));
       }
+      setListErr(null);
     } catch (e) {
-      toast("error", errorText(e));
+      const text = errorText(e);
+      setListErr(text);
+      toast("error", text);
     } finally {
       setLoading(false);
     }
@@ -153,6 +161,16 @@ export function GitHubView({ repos, onAskHermes }: { repos: RepoInfo[]; onAskHer
   }
 
   const shown = all.filter((r) => !filter || r.nameWithOwner.toLowerCase().includes(filter.toLowerCase()));
+  const hasList =
+    tab === "prs"
+      ? prs.length > 0
+      : tab === "issues"
+        ? issues.length > 0
+        : tab === "actions"
+          ? runs.length > 0
+          : tab === "branches"
+            ? branches.length > 0
+            : commits.length > 0;
 
   if (auth && !auth.installed)
     return (
@@ -163,6 +181,16 @@ export function GitHubView({ repos, onAskHermes }: { repos: RepoInfo[]; onAskHer
           </Button>
           <Button icon={<RefreshCw className="size-4" />} onClick={() => void loadAuth()}>
             Check again
+          </Button>
+        </div>
+      </Centered>
+    );
+  if (!auth && authErr)
+    return (
+      <Centered title="GitHub could not be checked" hint={authErr}>
+        <div className="mt-4 flex justify-center gap-2">
+          <Button icon={<RefreshCw className="size-4" />} onClick={() => void loadAuth()}>
+            Retry
           </Button>
         </div>
       </Centered>
@@ -283,7 +311,17 @@ export function GitHubView({ repos, onAskHermes }: { repos: RepoInfo[]; onAskHer
         <div className="flex min-h-0 flex-1">
           <div className={`min-h-0 overflow-y-auto ${sel ? "w-[42%] border-r border-line" : "flex-1"}`}>
             {loading && <Loader2 className="mx-auto mt-10 size-5 animate-spin text-slate-500" />}
-            {!loading && tab === "prs" && (
+            {!loading && listErr && (
+              <div className="mx-5 mt-4 flex items-center justify-between gap-3 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-small text-amber-200">
+                <span>
+                  {hasList ? "Refresh failed; showing the last loaded list" : "GitHub could not be read"}: {listErr}
+                </span>
+                <Button size="sm" variant="ghost" onClick={() => void load()}>
+                  Retry
+                </Button>
+              </div>
+            )}
+            {!loading && (!listErr || hasList) && tab === "prs" && (
               <List empty="No pull requests">
                 {prs.map((p) => (
                   <Row key={p.number} active={sel?.id === p.number} onClick={() => setSel({ kind: "prs", id: p.number })}>
@@ -307,7 +345,7 @@ export function GitHubView({ repos, onAskHermes }: { repos: RepoInfo[]; onAskHer
                 ))}
               </List>
             )}
-            {!loading && tab === "issues" && (
+            {!loading && (!listErr || hasList) && tab === "issues" && (
               <List empty="No issues">
                 {issues.map((i) => (
                   <Row key={i.number} active={sel?.id === i.number} onClick={() => setSel({ kind: "issues", id: i.number })}>
@@ -329,7 +367,7 @@ export function GitHubView({ repos, onAskHermes }: { repos: RepoInfo[]; onAskHer
                 ))}
               </List>
             )}
-            {!loading && tab === "actions" && (
+            {!loading && (!listErr || hasList) && tab === "actions" && (
               <List empty="No workflow runs">
                 {runs.map((r) => (
                   <Row key={r.databaseId} active={sel?.id === r.databaseId} onClick={() => setSel({ kind: "actions", id: r.databaseId })}>
@@ -347,7 +385,7 @@ export function GitHubView({ repos, onAskHermes }: { repos: RepoInfo[]; onAskHer
                 ))}
               </List>
             )}
-            {!loading && tab === "branches" && (
+            {!loading && (!listErr || hasList) && tab === "branches" && (
               <List empty="No branches">
                 {branches.map((b) => (
                   <Row
@@ -368,7 +406,7 @@ export function GitHubView({ repos, onAskHermes }: { repos: RepoInfo[]; onAskHer
                 ))}
               </List>
             )}
-            {!loading && tab === "commits" && (
+            {!loading && (!listErr || hasList) && tab === "commits" && (
               <List empty="No commits">
                 {commits.map((c) => (
                   <Row key={c.sha}>
