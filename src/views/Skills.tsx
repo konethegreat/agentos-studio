@@ -39,7 +39,6 @@ export function Skills({ onUseSkill }: { onUseSkill: (name: string) => void }) {
   const [hubQuery, setHubQuery] = useState("");
   const [hub, setHub] = useState<HubSkill[] | null>(null);
   const [searching, setSearching] = useState(false);
-  const [installed, setInstalled] = useState<Set<string>>(new Set());
 
   const load = useCallback(async () => {
     try {
@@ -91,7 +90,6 @@ export function Skills({ onUseSkill }: { onUseSkill: (name: string) => void }) {
     setBusy(id);
     try {
       toast("ok", await api.installSkill(id));
-      setInstalled((current) => new Set(current).add(id));
       await load();
     } catch (e) {
       toast("error", errorText(e));
@@ -126,6 +124,7 @@ export function Skills({ onUseSkill }: { onUseSkill: (name: string) => void }) {
   }
 
   const current = skills?.find((s) => s.name === selected) ?? null;
+  const installedNames = useMemo(() => new Set((skills ?? []).map((s) => s.name)), [skills]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -304,7 +303,8 @@ export function Skills({ onUseSkill }: { onUseSkill: (name: string) => void }) {
             ) : (
               <div className="space-y-1.5">
                 {hub.map((h) => {
-                  const done = installed.has(h.identifier);
+                  const tail = h.identifier.split("/").pop() ?? h.identifier;
+                  const done = installedNames.has(h.name) || installedNames.has(tail) || installedNames.has(h.identifier);
                   return (
                     <div key={h.identifier} className="flex items-start gap-3 rounded-lg border border-line bg-card px-3 py-2.5">
                       <Package className="mt-0.5 size-3.5 shrink-0 text-slate-500" />
