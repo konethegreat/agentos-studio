@@ -92,8 +92,9 @@ fallback default. Acceptance: frontend build.
 with `-p`, stream-json output, explicit tool allowlist and optional model or reasoning effort, and
 never passes `--yolo`. Acceptance: pure arg and detection tests.
 
-4.2 **Ask support.** `ask_agent` and `ask_all` accept `qoder` with a read-only allowlist when
-`qodercli` is installed. Acceptance: unit tests on the refusal when absent and the prompt rules.
+4.2 **Ask support.** `ask_agent` accepts `qoder` with a read-only allowlist when
+`qodercli` is installed (the hub has no `ask_all` tool). Acceptance: unit tests on the refusal when
+absent and the prompt rules.
 
 4.3 **Agent card, automation and copy.** Agent card shows the qodercli start command and tools;
 the bus watcher starts Qoder tasks headless when the CLI is installed and keeps the IDE wait only
@@ -120,8 +121,8 @@ stored in the repo) in `docs/QODER.md`, and record the Hermes and Nous notes abo
 | 3.2 Deterministic `choose_model` | shipped (#333) |
 | 3.3 Mission start hook and persistence | shipped (#334) |
 | 3.4 Per-model outcomes | shipped (#335) |
-| 3.5 Model UI | shipped (this PR) |
+| 3.5 Model UI | shipped (#337) |
 | 4.1 Headless Qoder runner | shipped (#336) |
-| 4.2 Ask support | planned |
+| 4.2 Ask support | shipped (this PR) |
 | 4.3 Agent card, automation and copy | planned |
 | 4.4 Machine connection and docs | planned |

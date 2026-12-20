@@ -938,11 +938,11 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "ask_agent",
-            "description": "Ask another agent a question and get its answer back, without the owner copying anything. AgentOS Studio runs one short headless turn on the target (hermes chat, claude -p or agy) in the mission's worktree when mission_id is given, and returns its final answer. Use it for a step another agent is better placed to do (Claude Code asks Hermes for a Notion or CLI fact; Hermes asks Claude Code or Antigravity for a review comment). The asked agent may read but not edit, and cannot ask onward while it answers. Every ask and answer is logged on the mission. Qoder is IDE only and cannot be asked.",
+            "description": "Ask another agent a question and get its answer back, without the owner copying anything. AgentOS Studio runs one short headless turn on the target (hermes chat, claude -p, agy or qodercli) in the mission's worktree when mission_id is given, and returns its final answer. Use it for a step another agent is better placed to do (Claude Code asks Hermes for a Notion or CLI fact; Hermes asks Claude Code, Antigravity or Qoder for a review comment). The asked agent may read but not edit, and cannot ask onward while it answers. Every ask and answer is logged on the mission. Qoder is asked when qodercli (or QODER_CLI_BIN) is installed and refused otherwise.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "to": {"type": "string", "enum": ["hermes", "claude-code", "antigravity"], "description": "Agent to ask."},
+                    "to": {"type": "string", "enum": ["hermes", "claude-code", "antigravity", "qoder"], "description": "Agent to ask."},
                     "question": {"type": "string", "description": "The question, self-contained."},
                     "context": {"type": "string", "description": "Anything the target needs that is not in the repository or shared memory."},
                     "mission_id": {"type": "string", "description": "The mission this is about; the answer is logged on it and the target reads its worktree."},
@@ -969,7 +969,7 @@ pub fn tool_definitions() -> Value {
         },
         {
             "name": "agents",
-            "description": "The agent registry: one card per agent (hermes, claude-code, antigravity, qoder) with how it starts (headless command or IDE only), strengths, tools, cost model (flat, metered, local), live quota headroom from hermes usage, measured mission outcomes and health. Read it before handing work or a question to another agent.",
+            "description": "The agent registry: one card per agent (hermes, claude-code, antigravity, qoder) with how it starts (a headless command, or IDE only when no CLI is installed), strengths, tools, cost model (flat, metered, local), live quota headroom from hermes usage, measured mission outcomes and health. Read it before handing work or a question to another agent.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1213,6 +1213,33 @@ mod tests {
             json!({"name":"unregistered_tool","arguments":{}}),
         );
         assert_eq!(unknown["error"]["code"], -32602);
+    }
+
+    #[test]
+    fn ask_agent_prefers_qoder_over_ide_only_copy() {
+        let defs = tool_definitions();
+        let ask = defs
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "ask_agent")
+            .unwrap();
+        let to = &ask["inputSchema"]["properties"]["to"]["enum"];
+        assert!(to.as_array().unwrap().iter().any(|v| v == "qoder"), "{to}");
+        let desc = ask["description"].as_str().unwrap();
+        assert!(desc.contains("qodercli"), "{desc}");
+        assert!(!desc.contains("IDE only"), "{desc}");
+        let agents = defs
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "agents")
+            .unwrap();
+        let agents_desc = agents["description"].as_str().unwrap();
+        assert!(
+            agents_desc.contains("when no CLI is installed"),
+            "{agents_desc}"
+        );
     }
 
     #[test]

@@ -484,8 +484,37 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(e.contains("not installed"), "{e}");
+        assert!(validate("qoder", "qoder", all).is_err(), "no self ask");
+        assert_eq!(validate("qoder", "hermes", all).unwrap(), "hermes");
         assert!(validate("hermes", "antigravity", |_| false).is_err());
         assert!(validate("hermes", "nobody", all).is_err());
+    }
+
+    #[test]
+    fn qoder_ask_uses_only_the_read_only_allowlist() {
+        let allowed: Vec<String> = ASK_CLAUDE_TOOLS.iter().map(|s| s.to_string()).collect();
+        let args = crate::bus::qoder_ask_args(&allowed, None);
+        let idx = args.iter().position(|x| x == "--allowed-tools").unwrap();
+        let rules = &args[idx + 1];
+        for tool in ASK_CLAUDE_TOOLS {
+            assert!(
+                rules.split(',').any(|r| r == tool),
+                "{tool} missing from {rules}"
+            );
+        }
+        for write in ["Write", "Edit", "Bash", "delete", "push"] {
+            assert!(!rules.contains(write), "{write} in {rules}");
+        }
+        assert!(args
+            .windows(2)
+            .any(|w| w[0] == "--permission-mode" && w[1] == "default"));
+        assert!(args
+            .windows(2)
+            .any(|w| w[0] == "--output-format" && w[1] == "text"));
+        let p = prompt("hermes", "What broke?", "", None);
+        assert!(p.contains("do not edit, create or delete files"));
+        assert!(p.contains("ask_agent, handoff, claim_task or complete_task"));
+        assert!(p.contains("recall, project_brief and search_shared_memory"));
     }
 
     #[test]
