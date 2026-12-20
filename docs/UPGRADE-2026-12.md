@@ -110,7 +110,7 @@ stored in the repo) in `docs/QODER.md`, and record the Hermes and Nous notes abo
 |---|---|
 | 1.1 Update job registry | shipped (#323) |
 | 1.2 Plugin updates per item | shipped (#327) |
-| 1.3 Hermes version and auto-apply visible | planned |
+| 1.3 Hermes version and auto-apply visible | shipped (#329) |
 | 1.4 Updates screen fixes | shipped (this PR) |
 | 1.5 Retire the dead plugin-updater path | shipped (#324) |
 | 2.1 Direct `agy usage` probe | shipped (#325) |
