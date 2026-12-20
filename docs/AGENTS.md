@@ -194,4 +194,6 @@ step by step (Replay, previous and next). It is built read-only from:
 
 Hermes session ids come from worker logs (`session_id:` on stderr), kanban runs, and the exchange log
 (asks, answers and council turns record `Hermes session: <id>`). The header shows the agents involved,
-handoff and ask counts, duration and metered spend.
+handoff and ask counts, duration, metered spend and, for an Antigravity mission, the recorded token
+usage (input, output, thinking, cache read and total, summed over its worker runs in kv
+`mission.usage.<id>`).
